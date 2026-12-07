@@ -274,6 +274,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (cancelled || !devToken) return;
         const am = new AppleMusicPlaybackEngine({
           developerToken: devToken,
+          onNowPlaying: (track) => setSpotifyStateTrack(track),
           onReady: () => {
             // Guard against late onReady firing after the effect was cancelled
             if (cancelled) return;

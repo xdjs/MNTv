@@ -78,6 +78,28 @@ describe("AppleMusicPlaybackEngine", () => {
     expect(engine.deviceId).toBeNull();
   });
 
+  it("reports the now-playing item, including its artwork, through onNowPlaying", async () => {
+    const onNowPlaying = vi.fn();
+    const engine = new AppleMusicPlaybackEngine({ developerToken: "dev-token", onNowPlaying });
+    await engine.init();
+
+    eventListeners.get("nowPlayingItemDidChange")?.({
+      item: {
+        id: "1097861842",
+        type: "song",
+        attributes: { name: "No Surprises", artistName: "Radiohead", albumName: "OK Computer", artwork: { url: "https://a/{w}x{h}bb.jpg" } },
+      },
+    });
+
+    expect(onNowPlaying).toHaveBeenCalledWith(expect.objectContaining({
+      title: "No Surprises",
+      albumArtUrl: "https://a/640x640bb.jpg",
+      spotifyUri: "apple:song:1097861842",
+    }));
+    engine.cleanup();
+    expect(mockMusic.removeEventListener).toHaveBeenCalledWith("nowPlayingItemDidChange", expect.any(Function));
+  });
+
   it("init() configures MusicKit and becomes ready", async () => {
     const engine = new AppleMusicPlaybackEngine({
       developerToken: "dev-token",
