@@ -11,6 +11,9 @@
 import type { PlaybackEngine, PlaybackState } from "./types";
 import { loadMusicKitSDK } from "@/lib/musickitLoader";
 import { getIdFromUri, getServiceFromUri } from "@/lib/trackUri";
+import type { SpotifyStateTrack } from "./SpotifyPlaybackEngine";
+import { appleNowPlayingTrack } from "./appleNowPlayingTrack";
+import { applePlaybackErrorMessage } from "./applePlaybackErrorMessage";
 
 /** Apple Music preview clips are exactly 30 seconds. Anything at or below
  *  this at playback start means MusicKit served a preview instead of the
@@ -23,6 +26,10 @@ export interface AppleMusicPlaybackEngineOptions {
   developerToken: string;
   /** Called when MusicKit is configured and ready. */
   onReady?: (deviceId: string | null) => void;
+  /** Called when the playing item changes, with its title and artwork. */
+  onNowPlaying?: (track: SpotifyStateTrack | null) => void;
+  /** Called with a listener-facing message when a song can't be played. */
+  onError?: (message: string) => void;
 }
 
 /** Extract the catalog ID from an apple:song:{id} URI.
@@ -62,15 +69,21 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
   // Bound event handlers (kept as props so removeEventListener can match)
   private boundStateHandler: (event: unknown) => void;
   private boundTimeHandler: (event: unknown) => void;
+  private boundItemHandler: (event: unknown) => void;
 
   private developerToken: string;
   private onReadyCb?: (deviceId: string | null) => void;
+  private onNowPlayingCb?: (track: SpotifyStateTrack | null) => void;
+  private onErrorCb?: (message: string) => void;
 
   constructor(opts: AppleMusicPlaybackEngineOptions) {
     this.developerToken = opts.developerToken;
     this.onReadyCb = opts.onReady;
+    this.onNowPlayingCb = opts.onNowPlaying;
+    this.onErrorCb = opts.onError;
     this.boundStateHandler = (e) => this.handlePlaybackState(e as MusicKit.PlaybackStateEvent);
     this.boundTimeHandler = (e) => this.handleTimeChange(e as MusicKit.PlaybackTimeEvent);
+    this.boundItemHandler = (e) => this.onNowPlayingCb?.(appleNowPlayingTrack((e as MusicKit.MediaItemEvent).item));
   }
 
   get ready() { return this._ready; }
@@ -124,6 +137,7 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
     // chunky compared to Spotify's 250ms cadence.
     instance.addEventListener("playbackStateDidChange", this.boundStateHandler);
     instance.addEventListener("playbackTimeDidChange", this.boundTimeHandler);
+    instance.addEventListener("nowPlayingItemDidChange", this.boundItemHandler);
 
     // NOTE: subscription diagnostics fire on the first playbackStateDidChange,
     // not here. At configure() resolve time, isAuthorized/musicUserToken
@@ -205,6 +219,7 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
       try {
         this.music.removeEventListener("playbackStateDidChange", this.boundStateHandler);
         this.music.removeEventListener("playbackTimeDidChange", this.boundTimeHandler);
+        this.music.removeEventListener("nowPlayingItemDidChange", this.boundItemHandler);
         this.music.stop();
       } catch (err) {
         console.warn("[AppleMusic] cleanup error:", err);
@@ -328,6 +343,7 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
       await this.music.setQueue({ song: catalogId, startPlaying: true });
     } catch (err) {
       console.error("[AppleMusic] setQueue failed:", err, "URI:", uri);
+      this.onErrorCb?.(applePlaybackErrorMessage(err));
       // Un-commit lastUri and reset the autoplay latch so the caller can
       // retry with the same URI.
       this.lastUri = null;

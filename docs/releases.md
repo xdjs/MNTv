@@ -79,8 +79,8 @@ staging and production builds with their respective environment configuration.
 This is a frontend release pipeline. MMTV's existing Preview and Production variables point
 to the same backend; custom staging preserves that configuration. It does not provide
 isolated staging data, auth or edge functions. The workflow never deploys Supabase functions
-or runs database migrations. Backend deployment remains a separate operation; preserve the
-existing `generate-nuggets` deployment guard. Confirm backend compatibility before approving
+or runs database migrations. Backend deployment remains a separate operation; deploy `generate-nuggets` only from
+current `main` (see `supabase/deploy-patches/README.md`). Confirm backend compatibility before approving
 production. The Supabase/storage isolation guards in MusicNerdWeb are specific to that app
 and are not represented as passing checks here.
 

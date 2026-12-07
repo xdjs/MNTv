@@ -16,7 +16,7 @@ MusicNerd TV is a React SPA that delivers AI-powered music discovery through rea
 - **Routing**: React Router v6
 - **State Management**: React Context API + localStorage
 - **Server State**: React Query (@tanstack/react-query)
-- **AI Generation**: Google Gemini API (via Supabase Edge Functions)
+- **AI Generation**: Google Gemini models through the Vercel AI Gateway (AI SDK), called only from Supabase Edge Functions via `supabase/functions/_shared/llm.ts`
 - **Web Research**: Exa API (fact enrichment for nuggets)
 - **Playback**: Spotify Web Playback SDK + YouTube IFrame API (backdrop)
 - **Testing**: Vitest + React Testing Library
@@ -100,7 +100,8 @@ Client-side (prefixed `VITE_`):
 
 Server-side (Supabase edge function secrets):
 - `SPOTIFY_CLIENT_SECRET`
-- `GOOGLE_AI_API_KEY` (Gemini)
+- `AI_GATEWAY_API_KEY` (Vercel AI Gateway; every LLM call)
+- `GOOGLE_AI_API_KEY` (legacy presence check in some functions and the YouTube key fallback; keep it set)
 - `EXA_API_KEY` (web research)
 - `YOUTUBE_API_KEY`
 - `LASTFM_API_KEY`
@@ -112,7 +113,7 @@ Server-side (Supabase edge function secrets):
 - **Components**: Functional components with TypeScript, default exports for pages
 - **Styling**: Tailwind utility classes; use `cn()` from `@/lib/utils` for conditional classes
 - **State**: Context API for global state, localStorage for persistence, React Query for server state
-- **Edge functions**: Deno runtime, stateless, handle all AI/external API calls server-side
+- **Edge functions**: Deno runtime, stateless, handle all AI/external API calls server-side. LLM calls go through `geminiGenerate(MODELS.fast | MODELS.pro, …)` in `_shared/llm.ts`; never hard-code a provider model id or call `generativelanguage.googleapis.com` directly
 - **Lazy loading**: Connect, Browse, Listen pages are lazy-loaded; Onboarding + Companion are eager
 - **Animations**: Framer Motion for page transitions and card animations
 
@@ -129,7 +130,7 @@ Server-side (Supabase edge function secrets):
 - **Production build**: After approval, Actions revalidates staging and builds a separate production candidate from the same SHA using production configuration. Never promote a staging/preview artifact directly: Vite embeds public environment variables at build time.
 - **Promotion and verification**: The runner verifies deployment identity, `/release.json`, the HTML shell, and its JavaScript entry, then promotes and confirms both the Vercel production target and [mntv.musicnerd.net](https://mntv.musicnerd.net). Check the Actions result and release-record artifact after a release. Login, playback, and companion behavior require feature-specific acceptance beyond these smoke checks.
 - **Deployment controls**: Keep Vercel automatic production domain assignment disabled and Git auto-deployment disabled for `main` in `vercel.json`. GitHub Actions owns main releases. Delayed approvals for obsolete SHAs fail closed; release the latest passing main run. Release jobs are serialized without cancellation; inspect outstanding remote builds before retrying interrupted jobs.
-- **Backend scope**: This pipeline deploys only the frontend. Staging and production retain the existing shared backend configuration. Supabase functions and migrations are separate operations; preserve the `generate-nuggets` deployment guard. Do not infer backend deployment authorization from a frontend release.
+- **Backend scope**: This pipeline deploys only the frontend. Staging and production retain the existing shared backend configuration. Supabase functions and migrations are separate operations. As of 2026-12-07 production `generate-nuggets` runs repository source (see `supabase/deploy-patches/README.md`): deploy it only from current `main`, after its prompt or pipeline change has been reviewed against the example set. Do not infer backend deployment authorization from a frontend release.
 - **Recovery**: The retired staging history is preserved at `archive/staging-2026-09-28`. Roll back only to a production-built deployment with explicit authorization, and verify that automatic production domain assignment stays disabled.
 
 See [docs/releases.md](docs/releases.md) for operational details, environment secrets, release records, and rollback procedures. Keep that runbook consistent with this canonical guide.

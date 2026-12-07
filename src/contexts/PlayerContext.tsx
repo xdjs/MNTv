@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { createContext, useContext, useRef, useState, useCallback, useEffect, useMemo, type ReactNode } from "react";
 import { useSpotifyToken } from "@/hooks/useSpotifyToken";
 import { useAppleMusicToken } from "@/hooks/useAppleMusicToken";
@@ -274,6 +275,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (cancelled || !devToken) return;
         const am = new AppleMusicPlaybackEngine({
           developerToken: devToken,
+          onNowPlaying: (track) => setSpotifyStateTrack(track),
+          onError: (message) => toast.error(message),
           onReady: () => {
             // Guard against late onReady firing after the effect was cancelled
             if (cancelled) return;

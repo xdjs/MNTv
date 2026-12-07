@@ -18,9 +18,11 @@ import { artistUpdatesCacheKey as cacheKey } from "../_shared/artistUpdatesCache
 import { verifyFactSources } from "../_shared/verifyFactSources.ts";
 import { validateArtistFact, type ArtistFactSource } from "../_shared/validateArtistFact.ts";
 import { matchesArtistResearch } from "../_shared/matchesArtistResearch.ts";
+import { researchAnchorTitles } from "../_shared/researchAnchorTitles.ts";
 import { selectUpdateArtist } from "../_shared/selectUpdateArtist.ts";
 import { fetchAppleUpdateCatalog } from "../_shared/appleUpdateCatalog.ts";
 import { getAppleDeveloperToken } from "../_shared/apple-token.ts";
+import { geminiGenerate, MODELS } from "../_shared/llm.ts";
 import { isAppleService, safeStorefront } from "../_shared/apple-utils.ts";
 import { getSpotifyAppToken } from "../_shared/spotify-token.ts";
 import {
@@ -410,6 +412,7 @@ async function researchArtistOnExa(
   artistName: string,
   apiKey: string,
   identity: Parameters<typeof matchesArtistResearch>[1],
+  anchorTitle: string,
 ): Promise<{ snippets: string; citations: ArtistFactSource[] }> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), EXA_TIMEOUT_MS);
@@ -421,7 +424,7 @@ async function researchArtistOnExa(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        query: `${artistName} "${identity.titles[0] ?? ""}" interview production credits collaborators backstory`,
+        query: `${artistName} ${anchorTitle ? `"${anchorTitle}" ` : ""}interview production credits collaborators backstory`,
         type: "auto",
         numResults: 4,
         livecrawl: "fallback",
@@ -656,19 +659,11 @@ Return JSON only, no preamble:
   const timer = setTimeout(() => ctl.abort(), GEMINI_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+    res = await geminiGenerate(MODELS.fast, {
           contents: [{ role: "user", parts: [{ text: prompt }] }],
 
           generationConfig: { temperature: 0.7, responseMimeType: "application/json", thinkingConfig: { thinkingBudget: 0 } },
-        }),
-        signal: ctl.signal,
-      },
-    );
+        }, { signal: ctl.signal });
   } catch (e) {
     clearTimeout(timer);
     if ((e as Error)?.name === "AbortError") {
@@ -1073,12 +1068,23 @@ serve(async (req) => {
       apple ? Promise.resolve(appleCatalog?.release ?? null) : fetchRecentRelease(token, artistInfo.id),
       apple ? Promise.resolve(appleCatalog?.tracks ?? []) : fetchArtistTopTracks(token, artistInfo.id),
     ]);
-    const exaResult = exaApiKey
-      ? await researchArtistOnExa(artistInfo.name, exaApiKey, {
-        id: artistInfo.id, name: artistInfo.name, service: apple ? "apple" : "spotify",
-        titles: [...topTracks.map((track) => track.name), ...(release ? [release.name] : [])],
-      })
-      : { snippets: "", citations: [] as ArtistFactSource[] };
+    // Search anchored on the most identifying catalog title; if the
+    // identity check rejects every result, search once more on the next
+    // one instead of giving up (Radiohead's "Creep" anchor found nothing
+    // attributable, 2026-12-07).
+    const identity = {
+      id: artistInfo.id, name: artistInfo.name, service: (apple ? "apple" : "spotify") as "apple" | "spotify",
+      titles: [...topTracks.map((track) => track.name), ...(release ? [release.name] : [])],
+    };
+    const anchors = researchAnchorTitles(identity.titles, artistInfo.name);
+    let exaResult = { snippets: "", citations: [] as ArtistFactSource[] };
+    if (exaApiKey) {
+      for (const anchor of (anchors.length ? anchors.slice(0, 2) : [""])) {
+        exaResult = await researchArtistOnExa(artistInfo.name, exaApiKey, identity, anchor);
+        if (exaResult.citations.length) break;
+        console.log(`[artist-updates] ${artistInfo.name}: no attributable research for "${anchor}"`);
+      }
+    }
 
     // Sparse iff: few/no usable Exa citations AND the artist's name
     // doesn't appear in any snippet body. Mirrors the trigger in

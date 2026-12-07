@@ -47,3 +47,9 @@ Acceptance also requires a usable short link. Read/insert failures propagate to 
 Deep dives and companion submissions share the existing durable `consume_companion_verification_quota` budget: validated Supabase user sessions (OAuth or anonymous), 3/minute and 30/hour per user, 30/minute and 300/hour project-wide. The service-only RPC is consumed before any source retrieval or model call. Missing/invalid sessions return 401, exhausted quota returns 429, and unavailable quota storage fails closed with 503. Public companion cache reads stay unauthenticated and free of provider calls. Deep-dive entry points establish a Supabase session and send its bearer token explicitly. No database migration is needed.
 
 Companion submissions return 503 when the cache upsert fails, rather than reporting success. The client scheduler can then retry without marking unsaved facts accepted or exposing them through the QR link. Existing rows are never deleted.
+
+### Curated demo seeds and the gateway move (2026-12-07)
+
+Listen-screen demo seeds (`src/data/seed/`) are hand-curated and are shown without a citation binding: `getSeedListenNuggets` returns them as-is and `useAINuggets` marks their source `curated`, which `isShowableNugget` accepts. Every generated nugget, and every companion seed, still requires the evidence binding above. Pete chose this on 2026-12-07 after the citation rule had left every demo track empty.
+
+Generation and support checks now call Gemini through the Vercel AI Gateway (`_shared/llm.ts`, `AI_GATEWAY_API_KEY`) because Google retired the 2.5 models on 2026-12-01. The deploy-guard paragraph above is superseded: see `supabase/deploy-patches/README.md`.

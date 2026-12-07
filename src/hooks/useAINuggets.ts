@@ -233,6 +233,15 @@ async function pollForReadyNuggets(
   return null;
 }
 
+/** A nugget is shown when its claim is verified against its source, or when
+ *  it comes from a hand-curated demo seed (source marked `curated`). */
+export function isShowableNugget(
+  nugget: { headline?: string; text?: string },
+  source: { curated?: boolean } | undefined,
+): boolean {
+  return source?.curated === true || hasFactEvidence(nugget, source);
+}
+
 export function useAINuggets(
   trackId: string,
   artist: string,
@@ -489,6 +498,7 @@ export function useAINuggets(
             quoteSnippet: n.source.quoteSnippet,
             locator: n.source.locator,
             citation: n.source.citation,
+            curated: true,
           };
           newSources.set(sourceId, source);
 
@@ -1387,6 +1397,6 @@ export function useAINuggets(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- nuggets/sources read at trigger time, not subscribed
   }, [currentTime, nuggets.length, durationSec, isPlaying, trackId, artist, title, album, tier, fromCache, regenerateKey, listenCount, setNuggetCache]);
 
-  const supportedNuggets = useMemo(() => nuggets.filter(n => hasFactEvidence(n, sources.get(n.sourceId))), [nuggets, sources]);
+  const supportedNuggets = useMemo(() => nuggets.filter(n => isShowableNugget(n, sources.get(n.sourceId))), [nuggets, sources]);
   return { nuggets: supportedNuggets, sources, loading, error, listenCount, artistSummary, fromCache, waveLoading };
 }

@@ -46,6 +46,8 @@ export type Source = {
   quoteSnippet?: string;
   verified?: boolean;
   citation?: FactEvidence;
+  /** Hand-curated demo seed source: shown without a verified citation. */
+  curated?: boolean;
 };
 
 export type Nugget = {

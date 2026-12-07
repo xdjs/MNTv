@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { CACHE_TTL_MS } from "../_shared/config.ts";
 import { getSpotifyAppToken, clearSpotifyAppToken } from "../_shared/spotify-token.ts";
 import { getAppleDeveloperToken } from "../_shared/apple-token.ts";
+import { geminiGenerate, MODELS } from "../_shared/llm.ts";
 import {
   appleGet,
   isAppleService,
@@ -140,7 +141,6 @@ ANTI-FABRICATION RULES (non-negotiable):
 - No markdown. Plain text only.${sparseWarning}`;
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
     const baseBody = {
       contents: [{ role: "user", parts: [{ text: prompt }] }],
       generationConfig: { temperature: 0.5, maxOutputTokens: 400, thinkingConfig: { thinkingBudget: 0 } },
@@ -152,12 +152,7 @@ ANTI-FABRICATION RULES (non-negotiable):
     // First attempt: with Google Search grounding
     const controller1 = new AbortController();
     const timer1 = setTimeout(() => controller1.abort(), totalBudgetMs);
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...baseBody, tools: [{ google_search: {} }] }),
-      signal: controller1.signal,
-    });
+    const res = await geminiGenerate(MODELS.fast, { ...baseBody, tools: [{ google_search: {} }] }, { signal: controller1.signal });
     clearTimeout(timer1);
     if (!res.ok) return { text: "", grounded: false };
     const data = await res.json();
@@ -174,12 +169,7 @@ ANTI-FABRICATION RULES (non-negotiable):
       }
       const controller2 = new AbortController();
       const timer2 = setTimeout(() => controller2.abort(), remaining);
-      const retryRes = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(baseBody),
-        signal: controller2.signal,
-      });
+      const retryRes = await geminiGenerate(MODELS.fast, baseBody, { signal: controller2.signal });
       clearTimeout(timer2);
       if (!retryRes.ok) return { text: "", grounded: false };
       const retryData = await retryRes.json();

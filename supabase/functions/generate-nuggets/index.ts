@@ -31,6 +31,8 @@ import { hasFactEvidence } from "../_shared/hasFactEvidence.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { getAppleDeveloperToken } from "../_shared/apple-token.ts";
+import { geminiGenerate, MODELS } from "../_shared/llm.ts";
+import { isSubjectImageQuery, isUsableImageQuery } from "../_shared/nuggetImageSubject.ts";
 import { CONSTITUTION_PREAMBLE, CONSTITUTION_WRITER_RULES, CONSTITUTION_SCORING_CRITERIA, MAX_CONSTITUTION_SCORE } from "./constitution.ts";
 
 // Admin client for the server-side nugget_cache upsert. Module-level so we
@@ -1173,6 +1175,61 @@ async function resolveNuggetImage(query: string): Promise<{ url: string; title: 
   return null;
 }
 
+/**
+ * Pick one image for a nugget, most specific first:
+ *   1. the subject the Writer named in imageSearchQuery (a person, place,
+ *      building, ensemble…) when it isn't the artist — e.g. "Tottenham House"
+ *   2. the cited article's own image (usually a generic band photo)
+ *   3. a Wikipedia search on a non-subject query (e.g. "Radiohead musician")
+ *   4. the artist's own photo
+ * Only a subject image keeps the Writer's caption; fallbacks are captioned
+ * with the artist so a generic photo never claims to show the subject.
+ */
+async function resolveStreamedNuggetImage(
+  // deno-lint-ignore no-explicit-any
+  n: any,
+  opts: {
+    artist: string;
+    citationGroup: number;
+    exaCitationsStrict: ExaCitation[];
+    usedImageUrls: Set<string>;
+    artistImageUrl?: string;
+  },
+): Promise<void> {
+  if (n._resolvedImageUrl) return;
+  const { artist, usedImageUrls } = opts;
+  const take = (url: string, title: string) => {
+    n._resolvedImageUrl = url;
+    n._resolvedImageTitle = title;
+    usedImageUrls.add(url);
+  };
+
+  if (isSubjectImageQuery(n.imageSearchQuery, artist)) {
+    try {
+      const subject = await resolveNuggetImage(n.imageSearchQuery);
+      if (subject && !usedImageUrls.has(subject.url)) {
+        take(subject.url, subject.title);
+        return;
+      }
+    } catch { /* fall through to generic images */ }
+  }
+
+  let picked = !!resolveExaImageForNugget(n, opts.citationGroup, opts.exaCitationsStrict, usedImageUrls);
+  if (!picked && isUsableImageQuery(n.imageSearchQuery) && !isSubjectImageQuery(n.imageSearchQuery, artist)) {
+    try {
+      const wiki = await resolveNuggetImage(n.imageSearchQuery);
+      if (wiki && !usedImageUrls.has(wiki.url)) { take(wiki.url, wiki.title); picked = true; }
+    } catch { /* stream without image */ }
+  }
+  if (!picked && opts.artistImageUrl) {
+    // The artist photo may repeat across nuggets — it's the deliberate fallback.
+    n._resolvedImageUrl = opts.artistImageUrl;
+    n._resolvedImageTitle = artist;
+    picked = true;
+  }
+  if (picked) n.imageCaption = artist;
+}
+
 // ── Tier configuration ──────────────────────────────────────────────
 type Tier = "casual" | "curious" | "nerd";
 
@@ -1193,7 +1250,7 @@ const TIER_CONFIG: Record<Tier, {
     trackFocus: "Pick the angle the research actually rewards: the origin story of the song, a key decision someone made, what almost went differently, what was happening in the artist's life when it was written, a specific collaborator's role. Prioritize real specific people and moments. If track-level details are thin, pivot to the artist's creative context — but never describe the track's 'sound' or 'mood' in place of a real story, and never write ABOUT the absence of track info. If nothing specific exists, skip this slot entirely.",
     discoveryFocus: "Recommend one artist they can play RIGHT NOW. The connection must be real and nameable — shared producer, shared label, shared sample, shared scene or city, confirmed influence. 'Similar vibe' is forbidden. Lead with excitement, then name the concrete link. If you don't have a producer/sample link, fall back to a same-scene or same-label connection — those are real links too. Recommended artist must exist on Spotify. If NO concrete connection can be named, SKIP this slot — do not write a nugget explaining why you can't recommend someone.",
     sourceExpectation: "Wikipedia, mainstream music press (Rolling Stone, NME, Billboard), YouTube interviews, music documentaries.",
-    model: "gemini-2.5-flash",
+    model: MODELS.fast,
     temperature: 1.0,
   },
   curious: {
@@ -1203,7 +1260,7 @@ const TIER_CONFIG: Record<Tier, {
     trackFocus: "The origin story of this track — who made it, where, what almost went differently. Name key collaborators, the studio or setup, the decision or accident that shaped the final version. Prioritize 'almost didn't happen' moments over general career context. If track-level specifics aren't in the research, pivot to the artist's broader creative moment around the song — but don't invent session details, and don't write ABOUT the absence of track info. Skip the slot if nothing specific exists.",
     discoveryFocus: "Recommend an artist with a genuine thread connecting them. Palette of real links: shared producer, confirmed influence, sample source, label family, session-player overlap, same scene, same city, same micro-genre movement. Pick the most surprising one the research supports. 'Similar vibe' is forbidden. Be specific about the connection and opinionated about where to start. If NO concrete link can be named, SKIP this slot rather than explaining why no recommendation is possible.",
     sourceExpectation: "Pitchfork, Rolling Stone deeper features, AllMusic, quality podcast interviews (Zane Lowe, Broken Record, Song Exploder, Rolling Stone Music Now).",
-    model: "gemini-2.5-flash",
+    model: MODELS.fast,
     temperature: 0.9,
   },
   nerd: {
@@ -1213,7 +1270,7 @@ const TIER_CONFIG: Record<Tier, {
     trackFocus: "Find the nerd-worthy angle about how this specific track was made. Palette: production technique, harmonic or rhythmic analysis, specific take or edit decisions, named track collaborators, sample sources, the specific moment in the mix that rewards careful listening, the studio or room, a technical accident that stayed in. Pick the angle the research actually supports best — don't default to production-tech just because it sounds nerd-coded. If the research has no track-level specifics, pivot to a nerd-worthy fact about the artist's approach around this record, rather than inventing a gear chain.",
     discoveryFocus: "Connect them to something they haven't found yet. Palette: shared session player, shared engineer, sample source, confirmed influence, micro-genre ancestor, label family, scene crossover, producer's other work. Pick the most obscure verifiable link — the one that makes a real fan say 'how did I not know this?' — not the most technical-sounding. Be precise and opinionated: name the specific record to start with.",
     sourceExpectation: "Sound on Sound, Tape Op, Recording magazine, Discogs, MusicBrainz, academic music journals, specific Reddit communities (r/indieheads, r/LetsTalkMusic, r/audiophile), Resident Advisor (for electronic), gear wikis.",
-    model: "gemini-2.5-pro",
+    model: MODELS.pro,
     temperature: 0.8,
   },
 };
@@ -1488,7 +1545,7 @@ Return ONLY valid JSON:
   // Curator uses gemini-2.0-flash with an enhanced extraction prompt.
   // 2.5-flash/lite "think" for 30-60s on popular artists — same time as the Writer.
   // 2.0-flash runs in <1s. The enhanced prompt (extraction checklist) compensates for the shallower model.
-  const CURATOR_MODELS = ["gemini-2.0-flash"];
+  const CURATOR_MODELS: string[] = [MODELS.fast];
   const requestBody = JSON.stringify({
     contents: [{ role: "user", parts: [{ text: prompt }] }],
     generationConfig: { temperature: 0.2 },
@@ -1499,12 +1556,7 @@ Return ONLY valid JSON:
   try {
     for (const model of CURATOR_MODELS) {
       curatorModelUsed = model;
-      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-      res = await fetch(geminiUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: requestBody,
-      });
+      res = await geminiGenerate(model, requestBody);
       if (res.ok || (res.status !== 404 && res.status !== 400)) break;
       console.log(`[Curator] Model ${model} unavailable (${res.status}), trying next...`);
     }
@@ -1524,15 +1576,10 @@ Return ONLY valid JSON:
       console.warn("[Curator] RECITATION — retrying without transcripts");
       // Retry curator without transcript content
       const retryPrompt = prompt.replace(/\nYOUTUBE TRANSCRIPTS:[\s\S]*$/, "");
-      const retryUrl = `https://generativelanguage.googleapis.com/v1beta/models/${curatorModelUsed}:generateContent?key=${apiKey}`;
-      const retryRes = await fetch(retryUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const retryRes = await geminiGenerate(curatorModelUsed, {
           contents: [{ role: "user", parts: [{ text: retryPrompt }] }],
           generationConfig: { temperature: 0.2 },
-        }),
-      });
+        });
       if (!retryRes.ok) return fallback;
       const retryData = await retryRes.json();
       const retryText = retryData.candidates?.[0]?.content?.parts?.[0]?.text || "";
@@ -1559,14 +1606,9 @@ Return ONLY valid JSON:
     // retry with 2.5-flash which has better comprehension for complex articles.
     const contextIsRich = exaContext.length > 2000;
     const extractionIsSparse = artistFactCount < 2 && trackFactCount === 0;
-    if (contextIsRich && extractionIsSparse && curatorModelUsed === "gemini-2.0-flash") {
-      console.log(`[Curator] Sparse extraction from rich context (${exaContext.length} chars) — retrying with gemini-2.5-flash`);
-      const upgradeUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
-      const upgradeRes = await fetch(upgradeUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: requestBody,
-      });
+    if (contextIsRich && extractionIsSparse && curatorModelUsed === MODELS.fast) {
+      console.log(`[Curator] Sparse extraction from rich context (${exaContext.length} chars) — retrying with ${MODELS.pro}`);
+      const upgradeRes = await geminiGenerate(MODELS.pro, requestBody);
       if (upgradeRes.ok) {
         const upgradeData = await upgradeRes.json();
         const upgradeText = upgradeData.candidates?.[0]?.content?.parts?.[0]?.text || "";
@@ -2178,7 +2220,7 @@ IMAGE SELECTION — at least 1 nugget MUST include an image:
   For discovery nuggets, search for the RECOMMENDED artist + "musician". Include "imageCaption": 6-12 words.`
       : `
 IMAGE SELECTION — at least 1 nugget MUST include an image:
-  Set "imageSearchQuery" to a specific search term for the nugget's subject (NOT the artist name).
+  Set "imageSearchQuery" to the most visual specific thing the nugget names (a person, building/place, ensemble, studio or instrument), written exactly as its Wikipedia article title — e.g. "Tottenham House", "Colin Greenwood" — NOT the artist name.
   For discovery nuggets, search for the RECOMMENDED artist + "musician". Include "imageCaption": 6-12 words.`);
 
   const imageFieldExample = imageCandidates && imageCandidates.length > 0
@@ -2350,7 +2392,7 @@ Return ONLY valid JSON:
       "kind": "artist|track|context|discovery",
       "listenFor": false,
       ${imageFieldExample}
-      "imageSearchQuery": "specific subject OR omit",
+      "imageSearchQuery": "the most visual specific thing this nugget names other than ${artist} — a person, building/place, ensemble, studio or instrument — written exactly as its Wikipedia article title (e.g. 'Tottenham House', 'Colin Greenwood', 'Spike Stent'); omit if the nugget is only about ${artist}",
       "imageCaption": "6-12 word caption",
       "recommendedArtist": { "name": "OMIT unless kind is discovery. The ONE artist this nugget points the listener toward — exactly as you named them in the text, no extra words." },
       "recommendedTrack": { "artist": "...", "title": "OMIT unless you named a specific song to start with. Must be a real track by recommendedArtist that you actually referenced." },
@@ -2434,7 +2476,7 @@ Return ONLY valid JSON:
       "text": "1-3 sentences building on the headline",
       "kind": "artist|track|context|discovery",
       "listenFor": false,
-      "imageSearchQuery": "specific search term OR omit",
+      "imageSearchQuery": "the most visual specific thing this nugget names other than ${artist} — a person, building/place, ensemble, studio or instrument — written exactly as its Wikipedia article title (e.g. 'Tottenham House', 'Colin Greenwood', 'Spike Stent'); omit if the nugget is only about ${artist}",
       "imageCaption": "6-12 word caption",
       "source": {
         "type": "youtube|article|interview",
@@ -2468,16 +2510,11 @@ Return ONLY valid JSON:
     }
   }
 
-  const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${tierConfig.model}:generateContent?key=${apiKey}`;
 
   // Retry up to 3 times on 429
   console.time("[Timing] Writer (Agent 2)"); _ts("writer");
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(geminiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const res = await geminiGenerate(tierConfig.model, body);
 
     if (res.ok) {
       const data = await res.json();
@@ -2887,16 +2924,10 @@ Do not invent URLs. Do not invent publishers. Do not invent quotes.`;
       const timer = setTimeout(() => ctl.abort(), FIRST_TIMEOUT_MS);
       let firstNugget: any = null;
       try {
-        const fastUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GOOGLE_AI_API_KEY}`;
-        const res = await fetch(fastUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const res = await geminiGenerate(MODELS.fast, {
             contents: [{ role: "user", parts: [{ text: fastPrompt }] }],
             generationConfig: { temperature: sparseFast ? 0.55 : 0.7, responseMimeType: "application/json" },
-          }),
-          signal: ctl.signal,
-        });
+          }, { signal: ctl.signal });
         clearTimeout(timer);
         if (!res.ok) {
           console.warn(`[firstNuggetOnly] Gemini ${res.status}:`, await res.text().catch(() => ""));
@@ -3476,7 +3507,6 @@ Do not invent URLs. Do not invent publishers. Do not invent quotes.`;
         }
       }
     }
-    const isValidImageQuery = (q?: string) => q && q.length > 2 && !SENTINEL_VALUES.has(q.toLowerCase().trim());
 
     // ── Shared helpers for both SSE and JSON paths ─────────────────────
 
@@ -3689,7 +3719,6 @@ Do not invent URLs. Do not invent publishers. Do not invent years or quotes.`;
               let streamedIndex = 0;
               const streamedNuggets: any[] = [];
               let sseArtistSummary = "";
-              const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GOOGLE_AI_API_KEY}`;
 
               // ── Step 4: Generate + stream each nugget ──
               // defIdx (not streamedIndex) is the stable citation-group index:
@@ -3733,7 +3762,7 @@ Return ONLY valid JSON:
     "text": "1-3 sentences building on the headline — each adds a new detail",
     "kind": "${def.kind}",
     "listenFor": ${def.listenFor},
-    "imageSearchQuery": "specific subject for image search OR omit if not needed",
+    "imageSearchQuery": "the most visual specific thing this nugget names other than ${artist} — a person, building/place, ensemble, studio or instrument — written exactly as its Wikipedia article title (e.g. 'Tottenham House', 'Colin Greenwood', 'Spike Stent'); omit if the nugget is only about ${artist}",
     "imageCaption": "6-12 word caption",
     "source": {
       "type": "youtube|article|interview",
@@ -3762,12 +3791,7 @@ Return ONLY valid JSON:
                     // Per-attempt abort guard — a hanging Gemini response
                     // would otherwise hold the SSE connection open until
                     // the edge function's hard timeout fires.
-                    const res = await fetch(geminiUrl, {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify(callBody),
-                      signal: AbortSignal.timeout(Math.max(1, Math.min(WRITER_CALL_TIMEOUT_MS, citationOptions.deadline - Date.now()))),
-                    });
+                    const res = await geminiGenerate(MODELS.fast, callBody, { signal: AbortSignal.timeout(Math.max(1, Math.min(WRITER_CALL_TIMEOUT_MS, citationOptions.deadline - Date.now()))) });
                     if (!res.ok) {
                       if (res.status === 429 && attempt < 2) {
                         // Prefer server-provided Retry-After; otherwise exponential backoff (2s, 4s).
@@ -3833,21 +3857,17 @@ Return ONLY valid JSON:
                 const headlineForHistory = nuggetData.headline || nuggetData.text;
                 if (headlineForHistory) generatedHeadlines.push(headlineForHistory);
 
-                // ── Image: Exa first (instant), Wikipedia fallback ──
+                // ── Image: named subject → cited article → Wikipedia → artist ──
                 // Use baseIdx (kind anchor: artist=0, track=1, discovery=2)
                 // so citation grouping stays aligned across tier-scaled
                 // expansions where multiple nuggetDefs share a kind.
-                resolveExaImageForNugget(nuggetData, def.baseIdx, exaCitationsStrict, usedImageUrls);
-                if (!nuggetData._resolvedImageUrl && isValidImageQuery(nuggetData.imageSearchQuery)) {
-                  try {
-                    const wikiResult = await resolveNuggetImage(nuggetData.imageSearchQuery!);
-                    if (wikiResult && !usedImageUrls.has(wikiResult.url)) {
-                      nuggetData._resolvedImageUrl = wikiResult.url;
-                      nuggetData._resolvedImageTitle = wikiResult.title;
-                      usedImageUrls.add(wikiResult.url);
-                    }
-                  } catch { /* stream without image */ }
-                }
+                await resolveStreamedNuggetImage(nuggetData, {
+                  artist,
+                  citationGroup: def.baseIdx,
+                  exaCitationsStrict,
+                  usedImageUrls,
+                  artistImageUrl: safeSpotifyArtistImageUrl,
+                });
 
                 // ── Assemble + validate ──
                 // streamedIndex matches the `index` field of the SSE event below,
@@ -4021,38 +4041,23 @@ Return ONLY valid JSON:
 
     // ── Non-SSE path: resolve all images in parallel, return JSON (backward compat) ──
     console.time("[Timing] Wiki image resolution"); _ts("wikiImages");
-    // Exa citation images first (instant — data already in memory)
-    if (exaCitationsStrict.length) {
-      for (let i = 0; i < rawNuggets.length; i++) {
-        const picked = resolveExaImageForNugget(rawNuggets[i], i, exaCitationsStrict, usedImageUrls);
-        if (picked) {
-          const groupStart = i * CITATION_GROUP_SIZE;
-          const groupEnd = groupStart + CITATION_GROUP_SIZE;
-          const crossGroup = picked.citIndex < groupStart || picked.citIndex >= groupEnd;
-          console.log(`[Image] Exa${crossGroup ? " (cross-group)" : ""} for nugget ${i}: ${picked.imageUrl}`);
-        }
-      }
-    }
-
-    // Wikipedia fallback only for nuggets that still have no image
-    const wikiSearchNeeded = rawNuggets.map((n) =>
-      !n._resolvedImageUrl && isValidImageQuery(n.imageSearchQuery) ? resolveNuggetImage(n.imageSearchQuery!) : Promise.resolve(null)
-    );
-    const wikiResults = await Promise.allSettled(wikiSearchNeeded);
+    // Same order as the streaming path: named subject → cited article →
+    // Wikipedia → artist photo. Images the Writer already picked from the
+    // visual candidates (_resolvedImageUrl) are kept as-is.
+    await Promise.allSettled(rawNuggets.map((n, i) =>
+      resolveStreamedNuggetImage(n, {
+        artist,
+        citationGroup: i,
+        exaCitationsStrict,
+        usedImageUrls,
+        artistImageUrl: safeSpotifyArtistImageUrl,
+      })
+    ));
     console.timeEnd("[Timing] Wiki image resolution"); _te("wikiImages");
     checkTimeout();
-    for (let i = 0; i < rawNuggets.length; i++) {
-      if (rawNuggets[i]._resolvedImageUrl) continue;
-      const result = wikiResults[i];
-      if (result.status === "fulfilled" && result.value && !usedImageUrls.has(result.value.url)) {
-        rawNuggets[i]._resolvedImageUrl = result.value.url;
-        rawNuggets[i]._resolvedImageTitle = result.value.title;
-        usedImageUrls.add(result.value.url);
-        console.log(`[Image] Wikipedia fallback for nugget ${i} ("${rawNuggets[i].imageSearchQuery}"): ${result.value.url}`);
-      } else if (!rawNuggets[i]._resolvedImageUrl) {
-        console.log(`[Image] No image for nugget ${i} — frontend will use album art`);
-      }
-    }
+    rawNuggets.forEach((n, i) => {
+      console.log(`[Image] nugget ${i}: ${n._resolvedImageUrl ? `${n._resolvedImageUrl} ("${n.imageSearchQuery ?? ""}")` : "none — frontend will use album art"}`);
+    });
 
     // Step 4: Assemble response using shared helpers
     const nuggets = await verifyFactSources(rawNuggets.map((n, i) => assembleNugget(n, i)), citationOptions);

@@ -365,12 +365,18 @@ export async function appleGet<T = unknown>(
     console.warn(`[apple-utils] ${path} -> ${res.status}`);
     return null;
   }
+  // Apple answers /me/history/* and /me/recent/* with 204 No Content (or
+  // an empty 200 body) when the user has nothing to show yet. That is a
+  // successful empty result, not a failure.
+  if (res.status === 204) return { data: [] } as T;
   // Apple occasionally returns a 200 with a non-JSON body during
   // incidents (HTML error pages from upstream CDN layers). Catch the
   // parse error and return null so the contract stays consistent with
   // every other failure mode — callers already handle null gracefully.
   try {
-    return (await res.json()) as T;
+    const text = await res.text();
+    if (!text.trim()) return { data: [] } as T;
+    return JSON.parse(text) as T;
   } catch (err) {
     console.warn(`[apple-utils] JSON parse failed for ${path}:`, err);
     return null;
