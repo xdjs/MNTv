@@ -152,8 +152,10 @@ export async function getSeedListenNuggets(
   const idx = Math.min(Math.max(listenCount, 1), 3); // 1, 2, or 3
   const fileName = `${slug}-${tier}-listen${idx}.json`;
   const data = await loadSeedJson<SeedListenFile>(fileName);
-  const supported = data?.nuggets.filter(n => hasFactEvidence(n, n.source));
-  return supported?.length ? supported : null;
+  // Hand-curated demo seeds are exempt from the per-claim citation check:
+  // they carry source links but predate verified excerpts. useAINuggets
+  // marks their sources `curated` so the display filter lets them through.
+  return data?.nuggets?.length ? data.nuggets : null;
 }
 
 /**
