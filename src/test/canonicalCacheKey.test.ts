@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { canonicalCacheKey } from "@/hooks/useAINuggets";
+import { nuggetCacheKey } from "../../supabase/functions/_shared/nuggetCacheKey";
 
 // canonicalCacheKey produces the lookup key the client uses to hit
 // `nugget_cache`. The server writes its rows with raw (decoded) artist/
@@ -14,15 +15,16 @@ describe("canonicalCacheKey", () => {
         "real::Cherele::KIKI::SOMEALBUM::spotify:track:abc123",
         "casual",
       );
-      expect(key).toBe("real::Cherele::KIKI::::spotify:track:abc123::casual");
+      expect(key).toBe("real::Cherele::KIKI::::::casual");
     });
 
-    it("preserves URI colons (split is on `::` not `:`)", () => {
-      const key = canonicalCacheKey(
-        "real::Cherele::KIKI::::spotify:track:abc123",
-        "curious",
-      );
-      expect(key).toContain("spotify:track:abc123");
+    it("gives Apple and Spotify listeners of the same song one key", () => {
+      const spotify = canonicalCacheKey("real::Radiohead::All I Need::In Rainbows::spotify:track:5Qv2Nby1xTr9pQyjkrc94J", "nerd");
+      const apple = canonicalCacheKey("real::Radiohead::All I Need::::apple:song:1109714965", "nerd");
+      const none = canonicalCacheKey("real::Radiohead::All I Need::::", "nerd");
+      expect(spotify).toBe("real::Radiohead::All I Need::::::nerd");
+      expect(apple).toBe(spotify);
+      expect(none).toBe(spotify);
     });
   });
 
@@ -33,7 +35,7 @@ describe("canonicalCacheKey", () => {
         "casual",
       );
       expect(key).toBe(
-        "real::Cherele::KIKI (feat. Pete Rango)::::spotify:track:abc::casual",
+        "real::Cherele::KIKI (feat. Pete Rango)::::::casual",
       );
     });
 
@@ -42,7 +44,7 @@ describe("canonicalCacheKey", () => {
         "real::Artist::Title::::spotify%3Atrack%3Aabc123",
         "casual",
       );
-      expect(key).toBe("real::Artist::Title::::spotify:track:abc123::casual");
+      expect(key).toBe("real::Artist::Title::::::casual");
     });
 
     it("decodes special chars in artist (apostrophes, accents)", () => {
@@ -50,7 +52,7 @@ describe("canonicalCacheKey", () => {
         "real::Beyonc%C3%A9::Halo::::spotify:track:xyz",
         "casual",
       );
-      expect(key).toBe("real::Beyoncé::Halo::::spotify:track:xyz::casual");
+      expect(key).toBe("real::Beyoncé::Halo::::::casual");
     });
   });
 
@@ -61,7 +63,7 @@ describe("canonicalCacheKey", () => {
         "casual",
       );
       // After normalization the result matches the un-encoded form.
-      expect(key).toBe("real::Cherele::KIKI::::spotify:track:abc::casual");
+      expect(key).toBe("real::Cherele::KIKI::::::casual");
     });
 
     it("handles uppercase %3A as well", () => {
@@ -69,7 +71,7 @@ describe("canonicalCacheKey", () => {
         "real%3A%3AArtist%3A%3ATitle%3A%3A%3A%3Auri",
         "casual",
       );
-      expect(key).toContain("real::Artist::Title::::uri");
+      expect(key).toBe("real::Artist::Title::::::casual");
     });
   });
 
@@ -109,11 +111,9 @@ describe("canonicalCacheKey", () => {
   // either side is caught at CI time, not as silent cold-cache misses
   // in production.
   describe("round-trip parity with server write", () => {
-    function serverDbCacheKey(artist: string, title: string, uri: string, tier: string): string {
-      // Mirror of `fastTrackId` + `fastDbCacheKey` construction in
-      // supabase/functions/generate-nuggets/index.ts (firstNuggetOnly
-      // path) and the fallback path that uses fallbackTrackId.
-      return `real::${artist}::${title}::::${uri}::${tier}`;
+    function serverDbCacheKey(artist: string, title: string, _uri: string, tier: string): string {
+      // The edge functions write with this same shared function.
+      return nuggetCacheKey({ artist, title, tier });
     }
     function clientStoryHrefTrackId(artist: string, title: string, uri: string): string {
       // The URL-encoded form Listen sees from React Router params.
