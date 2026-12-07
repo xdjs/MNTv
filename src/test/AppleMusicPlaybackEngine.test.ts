@@ -100,29 +100,6 @@ describe("AppleMusicPlaybackEngine", () => {
     expect(mockMusic.removeEventListener).toHaveBeenCalledWith("nowPlayingItemDidChange", expect.any(Function));
   });
 
-  it("follows the account's explicit-content setting when queueing, even if sign-in settles after init", async () => {
-    const music = mockMusic as any;
-    music.isAuthorized = false; // MusicKit fills auth in after configure resolves
-    music.restrictedEnabled = true;
-    music.api = { music: vi.fn().mockResolvedValue({ data: { data: [{ attributes: { restrictions: { music: "explicit" } } }] } }) };
-    const engine = new AppleMusicPlaybackEngine({ developerToken: "dev-token" });
-    await engine.init();
-    music.isAuthorized = true;
-    let restrictedAtQueue: boolean | undefined;
-    mockMusic.setQueue.mockImplementationOnce(async () => { restrictedAtQueue = music.restrictedEnabled; });
-    await engine.loadTrack("apple:song:1097862231");
-    expect(music.api.music).toHaveBeenCalledWith("v1/me/account");
-    expect(restrictedAtQueue).toBe(false);
-
-    music.restrictedEnabled = true;
-    music.api.music.mockResolvedValue({ data: { data: [{ attributes: { restrictions: { music: "clean" } } }] } });
-    const restricted = new AppleMusicPlaybackEngine({ developerToken: "dev-token" });
-    await restricted.init();
-    await restricted.loadTrack("apple:song:1097862231");
-    expect(music.restrictedEnabled).toBe(true);
-    delete music.api;
-  });
-
   it("reports a restricted song through onError instead of failing silently", async () => {
     const onError = vi.fn();
     mockMusic.setQueue.mockRejectedValueOnce(Object.assign(new Error("Content restricted"), { errorCode: "CONTENT_RESTRICTED" }));

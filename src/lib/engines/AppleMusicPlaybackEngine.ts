@@ -13,7 +13,6 @@ import { loadMusicKitSDK } from "@/lib/musickitLoader";
 import { getIdFromUri, getServiceFromUri } from "@/lib/trackUri";
 import type { SpotifyStateTrack } from "./SpotifyPlaybackEngine";
 import { appleNowPlayingTrack } from "./appleNowPlayingTrack";
-import { allowsExplicitMusic } from "./allowsExplicitMusic";
 import { applePlaybackErrorMessage } from "./applePlaybackErrorMessage";
 
 /** Apple Music preview clips are exactly 30 seconds. Anything at or below
@@ -62,7 +61,6 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
   private lastPolledDuration = -1;
   private hasLoggedSubscriptionStatus = false;
   private hasWarnedPreview = false;
-  private explicitAllowed: Promise<boolean> | null = null;
 
   // Subscribers
   private stateListeners: Set<(s: PlaybackState) => void> = new Set();
@@ -150,21 +148,6 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
     if (this.lastUri && !this.hasAutoPlayed) {
       this.autoPlay(this.lastUri);
     }
-  }
-
-  /** Match MusicKit's explicit-content restriction to the listener's Apple
-   *  account. Only lifts it when the account allows explicit music. Runs
-   *  before each queue: sign-in settles after configure(), and MusicKit can
-   *  reset the flag. The account lookup happens once per engine. */
-  private async syncExplicitRestriction(): Promise<void> {
-    const m = this.music as unknown as { isAuthorized?: boolean; restrictedEnabled?: boolean; api?: { music?: (path: string) => Promise<unknown> } } | null;
-    if (!m?.isAuthorized || !m.restrictedEnabled || !m.api?.music) return;
-    this.explicitAllowed ??= m.api.music("v1/me/account").then(allowsExplicitMusic, (err) => {
-      console.warn("[AppleMusic] account restriction lookup failed; keeping MusicKit's default:", err);
-      this.explicitAllowed = null; // retry on the next song
-      return false;
-    });
-    if (await this.explicitAllowed) m.restrictedEnabled = false;
   }
 
   /** Best-effort subscription probe. Logs what MusicKit exposes about the
@@ -357,7 +340,6 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
     this.hasAutoPlayed = true;
 
     try {
-      await this.syncExplicitRestriction();
       await this.music.setQueue({ song: catalogId, startPlaying: true });
     } catch (err) {
       console.error("[AppleMusic] setQueue failed:", err, "URI:", uri);
