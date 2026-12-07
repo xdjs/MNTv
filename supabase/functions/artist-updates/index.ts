@@ -21,6 +21,7 @@ import { matchesArtistResearch } from "../_shared/matchesArtistResearch.ts";
 import { selectUpdateArtist } from "../_shared/selectUpdateArtist.ts";
 import { fetchAppleUpdateCatalog } from "../_shared/appleUpdateCatalog.ts";
 import { getAppleDeveloperToken } from "../_shared/apple-token.ts";
+import { geminiGenerate, MODELS } from "../_shared/llm.ts";
 import { isAppleService, safeStorefront } from "../_shared/apple-utils.ts";
 import { getSpotifyAppToken } from "../_shared/spotify-token.ts";
 import {
@@ -656,19 +657,11 @@ Return JSON only, no preamble:
   const timer = setTimeout(() => ctl.abort(), GEMINI_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+    res = await geminiGenerate(MODELS.fast, {
           contents: [{ role: "user", parts: [{ text: prompt }] }],
 
           generationConfig: { temperature: 0.7, responseMimeType: "application/json", thinkingConfig: { thinkingBudget: 0 } },
-        }),
-        signal: ctl.signal,
-      },
-    );
+        }, { signal: ctl.signal });
   } catch (e) {
     clearTimeout(timer);
     if ((e as Error)?.name === "AbortError") {

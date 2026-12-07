@@ -4,6 +4,7 @@
 // Kept deployed for safety but can be removed in a future cleanup.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { geminiGenerate, MODELS } from "../_shared/llm.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -156,20 +157,13 @@ async function callGemini(prompt: string): Promise<string> {
   const apiKey = Deno.env.get("GOOGLE_AI_API_KEY");
   if (!apiKey) throw new Error("no API key");
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+  const res = await geminiGenerate(MODELS.fast, {
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: {
           temperature: 0.2,
           thinkingConfig: { thinkingBudget: 0 },
         },
-      }),
-    }
-  );
+      });
 
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
