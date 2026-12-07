@@ -25,3 +25,10 @@ it("accepts multiple catalog matches for artists whose song titles are short", (
 it("rejects common catalog words appearing as ordinary prose", () => {
   expect(matchesArtistResearch({ text: "William will remember tonight forever." }, { id: "id", name: "William", service: "spotify", titles: ["Tonight", "Forever"] })).toBe(false);
 });
+
+it("matches a title without its edition suffix (Radiohead, 2026-12-07)", () => {
+  const radiohead = { id: "657515", name: "Radiohead", service: "apple" as const, titles: ["Creep", "Hail to the Thief (Live Recordings 2003-2009)", "Paranoid Android - Remastered 2009"] };
+  expect(matchesArtistResearch({ text: "Radiohead recorded Hail to the Thief in two weeks in Los Angeles." }, radiohead)).toBe(true);
+  expect(matchesArtistResearch({ text: "Radiohead wrote Paranoid Android in three sections." }, radiohead)).toBe(true);
+  expect(matchesArtistResearch({ text: "Radiohead hated playing Creep." }, radiohead)).toBe(false);
+});
