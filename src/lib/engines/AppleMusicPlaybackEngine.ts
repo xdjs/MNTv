@@ -13,6 +13,8 @@ import { loadMusicKitSDK } from "@/lib/musickitLoader";
 import { getIdFromUri, getServiceFromUri } from "@/lib/trackUri";
 import type { SpotifyStateTrack } from "./SpotifyPlaybackEngine";
 import { appleNowPlayingTrack } from "./appleNowPlayingTrack";
+import { allowsExplicitMusic } from "./allowsExplicitMusic";
+import { applePlaybackErrorMessage } from "./applePlaybackErrorMessage";
 
 /** Apple Music preview clips are exactly 30 seconds. Anything at or below
  *  this at playback start means MusicKit served a preview instead of the
@@ -27,6 +29,8 @@ export interface AppleMusicPlaybackEngineOptions {
   onReady?: (deviceId: string | null) => void;
   /** Called when the playing item changes, with its title and artwork. */
   onNowPlaying?: (track: SpotifyStateTrack | null) => void;
+  /** Called with a listener-facing message when a song can't be played. */
+  onError?: (message: string) => void;
 }
 
 /** Extract the catalog ID from an apple:song:{id} URI.
@@ -71,11 +75,13 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
   private developerToken: string;
   private onReadyCb?: (deviceId: string | null) => void;
   private onNowPlayingCb?: (track: SpotifyStateTrack | null) => void;
+  private onErrorCb?: (message: string) => void;
 
   constructor(opts: AppleMusicPlaybackEngineOptions) {
     this.developerToken = opts.developerToken;
     this.onReadyCb = opts.onReady;
     this.onNowPlayingCb = opts.onNowPlaying;
+    this.onErrorCb = opts.onError;
     this.boundStateHandler = (e) => this.handlePlaybackState(e as MusicKit.PlaybackStateEvent);
     this.boundTimeHandler = (e) => this.handleTimeChange(e as MusicKit.PlaybackTimeEvent);
     this.boundItemHandler = (e) => this.onNowPlayingCb?.(appleNowPlayingTrack((e as MusicKit.MediaItemEvent).item));
@@ -123,6 +129,8 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
     }
 
     if (this.cancelled) return;
+    await this.syncExplicitRestriction(instance);
+    if (this.cancelled) return;
     this.music = instance;
     this._ready = true;
     this.onReadyCb?.(null);
@@ -142,6 +150,18 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
     // Auto-play pending URI that was stored before configure resolved
     if (this.lastUri && !this.hasAutoPlayed) {
       this.autoPlay(this.lastUri);
+    }
+  }
+
+  /** Match MusicKit's explicit-content restriction to the listener's Apple
+   *  account. Only lifts it when the account allows explicit music. */
+  private async syncExplicitRestriction(instance: MusicKit.MusicKitInstance): Promise<void> {
+    const m = instance as unknown as { isAuthorized?: boolean; restrictedEnabled?: boolean; api?: { music?: (path: string) => Promise<unknown> } };
+    if (!m.isAuthorized || !m.restrictedEnabled || !m.api?.music) return;
+    try {
+      if (allowsExplicitMusic(await m.api.music("v1/me/account"))) m.restrictedEnabled = false;
+    } catch (err) {
+      console.warn("[AppleMusic] account restriction lookup failed; keeping MusicKit's default:", err);
     }
   }
 
@@ -338,6 +358,7 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
       await this.music.setQueue({ song: catalogId, startPlaying: true });
     } catch (err) {
       console.error("[AppleMusic] setQueue failed:", err, "URI:", uri);
+      this.onErrorCb?.(applePlaybackErrorMessage(err));
       // Un-commit lastUri and reset the autoplay latch so the caller can
       // retry with the same URI.
       this.lastUri = null;

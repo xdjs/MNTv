@@ -100,6 +100,32 @@ describe("AppleMusicPlaybackEngine", () => {
     expect(mockMusic.removeEventListener).toHaveBeenCalledWith("nowPlayingItemDidChange", expect.any(Function));
   });
 
+  it("follows the account's explicit-content setting instead of MusicKit's restricted default", async () => {
+    const music = mockMusic as any;
+    music.restrictedEnabled = true;
+    music.api = { music: vi.fn().mockResolvedValue({ data: { data: [{ attributes: { restrictions: { music: "explicit" } } }] } }) };
+    const engine = new AppleMusicPlaybackEngine({ developerToken: "dev-token" });
+    await engine.init();
+    expect(music.api.music).toHaveBeenCalledWith("v1/me/account");
+    expect(music.restrictedEnabled).toBe(false);
+
+    music.restrictedEnabled = true;
+    music.api.music.mockResolvedValue({ data: { data: [{ attributes: { restrictions: { music: "clean" } } }] } });
+    const restricted = new AppleMusicPlaybackEngine({ developerToken: "dev-token" });
+    await restricted.init();
+    expect(music.restrictedEnabled).toBe(true);
+    delete music.api;
+  });
+
+  it("reports a restricted song through onError instead of failing silently", async () => {
+    const onError = vi.fn();
+    mockMusic.setQueue.mockRejectedValueOnce(Object.assign(new Error("Content restricted"), { errorCode: "CONTENT_RESTRICTED" }));
+    const engine = new AppleMusicPlaybackEngine({ developerToken: "dev-token", onError });
+    await engine.init();
+    await engine.loadTrack("apple:song:1097862231");
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/explicit/i));
+  });
+
   it("init() configures MusicKit and becomes ready", async () => {
     const engine = new AppleMusicPlaybackEngine({
       developerToken: "dev-token",
