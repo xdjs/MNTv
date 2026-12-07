@@ -91,15 +91,18 @@ serve(async (req) => {
     const storefront = safeStorefront(rawStorefront);
     const devToken = await getAppleDeveloperToken();
 
-    // Parallel: heavy-rotation resources + recent played tracks
+    // Parallel: heavy-rotation resources + recent played tracks.
+    // Apple caps these limits (heavy-rotation 10, recent/played/tracks 30)
+    // and answers 400 above them. Both calls 400ing made every request a
+    // 503 "temporarily unavailable" — verified against the live API.
     const [rotation, recent] = await Promise.all([
       appleGet<{ data?: AppleResource[] }>(
-        "/me/history/heavy-rotation?limit=20",
+        "/me/history/heavy-rotation?limit=10",
         devToken,
         musicUserToken,
       ),
       appleGet<{ data?: AppleResource[] }>(
-        "/me/recent/played/tracks?limit=50",
+        "/me/recent/played/tracks?limit=30",
         devToken,
         musicUserToken,
       ),
