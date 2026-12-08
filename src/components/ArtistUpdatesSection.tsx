@@ -288,6 +288,12 @@ function ArtistRow({ artistHref, group, onExpand, onPlay, playPending }: ArtistR
   );
 }
 
+/** "Pete Rango, jnthn" — the full credit for the track a card plays. */
+function playCredit(artistName: string, target: PlayableTrack): string {
+  const names = target.artists?.length ? target.artists : [artistName];
+  return names.join(", ");
+}
+
 // ── One update card ───────────────────────────────────────────────────
 
 interface UpdateCardProps {
@@ -373,10 +379,13 @@ export function UpdateCard({ update, layoutId, onClick, sizeClass = "shrink-0 w-
         onClick={onPlay}
         disabled={playPending}
         aria-busy={playPending}
-        aria-label={`Play ${playTarget!.title} by ${update.artistName}`}
-        className="absolute top-2 right-2 z-10 flex items-center justify-center w-11 h-11 rounded-full bg-black/50 backdrop-blur-sm ring-1 ring-white/25 active:scale-95 transition-transform"
+        aria-label={`Play ${playTarget!.title} by ${playCredit(update.artistName, playTarget!)}`}
+        className="absolute top-2 right-2 z-10 flex items-center gap-1.5 h-11 max-w-[60%] pl-3.5 pr-4 rounded-full bg-black/50 backdrop-blur-sm ring-1 ring-white/25 active:scale-95 transition-transform"
       >
-        <Play size={13} fill="currentColor" className="text-white ml-[1px]" />
+        <Play size={13} fill="currentColor" className="shrink-0 text-white" />
+        {/* The song's name, on the control itself: a bare glyph left you
+            guessing what was about to start. */}
+        <span className="truncate text-xs font-semibold text-white">{playTarget!.title}</span>
       </button>
     )}
     </div>
@@ -506,15 +515,22 @@ function ExpandedUpdateModal({ update, layoutId, onClose, onOpen, playTarget = n
                 treatment on the card tiles so the gesture reads the same
                 on both surfaces — and the two navigations sit beside it
                 as quiet links. */}
+            {playTarget && onPlay && (
+              // Name what Play starts, so the button is never a mystery.
+              <p className="mb-3 truncate text-xs text-white/50" aria-hidden="true">
+                Plays <span className="font-semibold text-white">{playTarget.title}</span>
+                {" · "}{playCredit(update.artistName, playTarget)}
+              </p>
+            )}
             <div className="flex items-center gap-3.5">
               {playTarget && onPlay && (
-                // Unlabelled by design, so the aria-label carries the
-                // whole promise: which track, by whom.
+                // The line above names the track; the aria-label carries
+                // the same promise for screen readers.
                 <button
                   onClick={onPlay}
                   disabled={playPending}
                   aria-busy={playPending}
-                  aria-label={`Play ${playTarget.title} by ${update.artistName}`}
+                  aria-label={`Play ${playTarget.title} by ${playCredit(update.artistName, playTarget)}`}
                   className="shrink-0 flex items-center justify-center w-12 h-12 rounded-full bg-white text-black hover:bg-white/90 active:scale-95 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
                 >
                   {playPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 ml-[2px]" fill="currentColor" />}

@@ -78,6 +78,8 @@ interface ArtistUpdate {
    *  build a /listen/ route that the Spotify SDK can actually play. */
   relatedTrackTitle?: string;
   relatedAlbumName?: string;
+  /** Every artist credited on the related track, primary first. */
+  relatedTrackArtists?: string[];
   source?: {
     type: string;
     citation?: import("../_shared/hasFactEvidence.ts").FactEvidence;
@@ -100,6 +102,8 @@ interface SpotifyArtistSearchResult {
 
 interface SpotifyTopTrack {
   name: string;
+  /** Credited artists, primary first — collabs list more than one. */
+  artists?: { id?: string; name: string }[];
   // uri + album art are what let a top track become a playable tile in
   // the Browse "Get into" lane, not just prompt grounding.
   uri?: string;
@@ -252,6 +256,7 @@ async function fetchAlbumTracksFallback(
         out.push({
           name: t.name,
           uri: t.uri,
+          artists: t.artists,
           // The album-tracks endpoint omits album metadata (it's implied),
           // so carry the parent album's name and art across for the tile.
           album: { name: album.name, images: album.images },
@@ -361,6 +366,7 @@ function buildReleaseUpdate(
     relatedTrackUri: navUri,
     relatedTrackTitle: navTitle,
     relatedAlbumName: release.name,
+    relatedTrackArtists: release.artists.map((a) => a.name),
     nuggetId: `release-${release.id}`,
   };
 }
@@ -387,6 +393,7 @@ function buildTrackUpdate(
     relatedTrackUri: track.uri,
     relatedTrackTitle: track.name,
     relatedAlbumName: track.album?.name,
+    ...(track.artists?.length ? { relatedTrackArtists: track.artists.map((a) => a.name) } : {}),
     nuggetId: `track-${track.uri}`,
   };
 }
@@ -766,6 +773,10 @@ const POLL_INTERVAL_CAP_MS = 8_000;
 //
 // v6 — identity-scoped, source-evidence-validated keys are shared with the client through
 // _shared/artistUpdatesCacheKey.ts. Legacy name-only rows are not reused.
+//
+// v7 — track and release updates carry relatedTrackArtists, so a fact
+// card's Play shows every credited artist ("Pete Rango, jnthn"), not just
+// the row's artist. v6 rows lack it and would play collabs under one name.
 
 type CacheState =
   | { kind: "ready"; updates: ArtistUpdate[] }

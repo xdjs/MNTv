@@ -1,7 +1,8 @@
+import { splitAppleCredit } from "./creditedArtists.ts";
 import { appleGet, resolveArtworkUrl, type AppleArtwork, type AppleResource } from "./apple-utils.ts";
 
 type Collection = { data?: AppleResource[] };
-type Attributes = { name?: string; genreNames?: string[]; artwork?: AppleArtwork; releaseDate?: string; albumName?: string; isSingle?: boolean; url?: string };
+type Attributes = { name?: string; artistName?: string; genreNames?: string[]; artwork?: AppleArtwork; releaseDate?: string; albumName?: string; isSingle?: boolean; url?: string };
 const attrs = (r: AppleResource): Attributes => r.attributes ?? {};
 const images = (r: AppleResource) => [{ url: resolveArtworkUrl(attrs(r).artwork) }];
 
@@ -18,6 +19,7 @@ export async function fetchAppleUpdateCatalog(token: string, storefront: string,
   const songs = (resource.views?.["top-songs"] as Collection | undefined)?.data ?? [];
   const tracks = songs.filter((r) => r.id && attrs(r).name).map((r) => ({
     name: attrs(r).name!, uri: `apple:song:${r.id}`,
+    artists: splitAppleCredit(attrs(r).artistName, artist.name).map((name) => ({ name })),
     album: { name: attrs(r).albumName, release_date: attrs(r).releaseDate, images: images(r) },
   }));
   const latest = (resource.views?.["latest-release"] as Collection | undefined)?.data ?? [];
