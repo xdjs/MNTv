@@ -53,3 +53,24 @@ describe("Apple listening identity", () => {
     expect(key).not.toBe(artistUpdatesCacheKey("LIL LIL", "casual", "999", "apple", "gb"));
   });
 });
+
+describe("Apple latest release credits", () => {
+  it("credits every primary artist on a collab release and drops Apple's ' - Single' suffix", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [{ id: "123", type: "artists", attributes: { name: "jnthn" }, views: {
+      "latest-release": { data: [{ id: "789", attributes: { name: "KILL EM - Single", artistName: "jnthn & Pete Rango", releaseDate: "2026-10-16", isSingle: true } }] },
+    } }] }))));
+    const result = await fetchAppleUpdateCatalog("token", "us", "123");
+    expect(result?.release?.name).toBe("KILL EM");
+    expect(result?.release?.artists.map((a) => a.name)).toEqual(["jnthn", "Pete Rango"]);
+    expect(result?.release?.artists[0].id).toBe("123");
+  });
+
+  it("keeps a solo release credited to the artist alone", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [{ id: "123", type: "artists", attributes: { name: "jnthn" }, views: {
+      "latest-release": { data: [{ id: "790", attributes: { name: "HEAT - EP", artistName: "jnthn", releaseDate: "2026-09-01" } }] },
+    } }] }))));
+    const result = await fetchAppleUpdateCatalog("token", "us", "123");
+    expect(result?.release?.name).toBe("HEAT");
+    expect(result?.release?.artists.map((a) => a.name)).toEqual(["jnthn"]);
+  });
+});

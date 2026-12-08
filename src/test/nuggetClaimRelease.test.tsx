@@ -174,8 +174,8 @@ it("stores only supported facts from a mixed ready row in the working cache", as
   expect(setNuggetCache.mock.calls.at(-1)?.[1].nuggets).toHaveLength(1);
 });
 it.each([
-  [{ id: "spotify-id", service: "spotify" as const }, "artist::spotify::spotify-id::curious::v7"],
-  [{ id: "123456", service: "apple" as const, storefront: "gb" }, "artist::apple::gb::123456::curious::v7"],
+  [{ id: "spotify-id", service: "spotify" as const }, "artist::spotify::spotify-id::curious::v8"],
+  [{ id: "123456", service: "apple" as const, storefront: "gb" }, "artist::apple::gb::123456::curious::v8"],
 ])("reads warmed artist facts using catalog identity %j", async (identity, key) => {
   renderHook(() => useAINuggets(TRACK, "Turnover", "Humming", undefined, 200, 0, undefined, undefined, "curious", undefined, undefined, undefined, identity));
   await reachedSse;

@@ -26,9 +26,13 @@ export async function fetchAppleUpdateCatalog(token: string, storefront: string,
   const album = latest.filter((r) => r.id && attrs(r).releaseDate && attrs(r).name)
     .sort((a, b) => attrs(b).releaseDate!.localeCompare(attrs(a).releaseDate!))[0];
   const release = album ? {
-    id: album.id!, name: attrs(album).name!, release_date: attrs(album).releaseDate!,
+    // Apple appends " - Single" / " - EP" to the title; the card names the work.
+    id: album.id!, name: attrs(album).name!.replace(/\s+-\s+(Single|EP)$/u, ""), release_date: attrs(album).releaseDate!,
     album_type: attrs(album).isSingle ? "single" : "album", uri: `apple:album:${album.id}`,
-    artists: [artist], images: images(album), external_urls: { apple: attrs(album).url },
+    // Every credited artist, in Apple's order, so a collab release reads
+    // "teamed up with" and plays with the full credit.
+    artists: splitAppleCredit(attrs(album).artistName, artist.name).map((name) => (name === artist.name ? artist : { name })),
+    images: images(album), external_urls: { apple: attrs(album).url },
   } : null;
   return { artist, tracks, release };
 }

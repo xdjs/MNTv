@@ -120,7 +120,8 @@ interface SpotifyReleaseItem {
   album_type: string;
   release_date: string;
   uri: string;
-  artists: { id: string; name: string }[];
+  /** Apple credits arrive as names only; only the page artist has an id. */
+  artists: { id?: string; name: string }[];
   external_urls?: { spotify?: string; apple?: string };
   images?: { url: string }[];
   // Populated by fetchRecentRelease's secondary call to /albums/:id/tracks.
@@ -774,6 +775,8 @@ const POLL_INTERVAL_CAP_MS = 8_000;
 // v6 — identity-scoped, source-evidence-validated keys are shared with the client through
 // _shared/artistUpdatesCacheKey.ts. Legacy name-only rows are not reused.
 //
+// v8 — Apple releases credit every artist in Apple's order ("jnthn &
+// Pete Rango" → a collab card), and drop the " - Single" suffix.
 // v7 — track and release updates carry relatedTrackArtists, so a fact
 // card's Play shows every credited artist ("Pete Rango, jnthn"), not just
 // the row's artist. v6 rows lack it and would play collabs under one name.
