@@ -9,8 +9,15 @@ interface UseNuggetPacerOptions<T extends NuggetIdentity> {
   unlockedIds: Set<string>;
   trackKey: string;
   onShow: (index: number) => void;
+  /** Hold time for the nugget currently on screen. */
   minDisplayMs?: number;
+  /** True while the reader is engaged (scrolled into the body, deep dive
+   *  open). Nothing auto-advances until it clears. */
+  paused?: boolean;
 }
+
+/** After the reader returns to the headline, the next nugget waits at least this long. */
+export const RESUME_GRACE_MS = 4_000;
 
 // Paces nugget reveal for the immersive view. Newly-unlocked nuggets are
 // queued and dispatched via onShow one at a time, with at least
@@ -31,7 +38,9 @@ export function useNuggetPacer<T extends NuggetIdentity>({
   trackKey,
   onShow,
   minDisplayMs = 10_000,
+  paused = false,
 }: UseNuggetPacerOptions<T>) {
+  const pausedRef = useRef(paused);
   const pendingQueueRef = useRef<number[]>([]);
   const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nuggetShownAtRef = useRef(0);
@@ -47,9 +56,6 @@ export function useNuggetPacer<T extends NuggetIdentity>({
     onShowRef.current = onShow;
   }, [onShow]);
   const minDisplayMsRef = useRef(minDisplayMs);
-  useEffect(() => {
-    minDisplayMsRef.current = minDisplayMs;
-  }, [minDisplayMs]);
 
   const clearAdvanceTimer = () => {
     if (advanceTimerRef.current) {
@@ -66,6 +72,7 @@ export function useNuggetPacer<T extends NuggetIdentity>({
     // any swipe — the minDisplayMs window still gives the user time
     // to read what they swiped to.
     if (advanceTimerRef.current) return;
+    if (pausedRef.current) return;
     if (pendingQueueRef.current.length === 0) return;
     const elapsed = Date.now() - nuggetShownAtRef.current;
     const wait = Math.max(0, minDisplayMsRef.current - elapsed);
@@ -99,6 +106,32 @@ export function useNuggetPacer<T extends NuggetIdentity>({
     // the minDisplayMs window after the manual swipe.
     nuggetShownAtRef.current = Date.now();
   }, []);
+
+  // The nugget on screen changed, and with it its hold time: re-time any
+  // pending advance against the new value.
+  useEffect(() => {
+    if (minDisplayMsRef.current === minDisplayMs) return;
+    minDisplayMsRef.current = minDisplayMs;
+    clearAdvanceTimer();
+    scheduleNext();
+    // scheduleNext only reads refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [minDisplayMs]);
+
+  // Reader engaged: stop the clock. Back at the headline: give them a
+  // moment before the next card, however long they were away.
+  useEffect(() => {
+    if (pausedRef.current === paused) return;
+    pausedRef.current = paused;
+    if (paused) {
+      clearAdvanceTimer();
+      return;
+    }
+    const graceStart = Date.now() - minDisplayMsRef.current + RESUME_GRACE_MS;
+    nuggetShownAtRef.current = Math.max(nuggetShownAtRef.current, graceStart);
+    scheduleNext();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paused]);
 
   // Track change: reset before any unlockedIds effect runs for the new track.
   useEffect(() => {

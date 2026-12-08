@@ -61,10 +61,12 @@ export function useArtistUpdatePlayback(streamingService?: string, onStarted?: (
           );
         }
         if (!firstTrack) throw new Error("Release tracks unavailable");
-        track = { ...firstTrack, artistId: target.artistId, album: target.album || target.title };
+        track = { ...firstTrack, artistId: target.artistId, album: target.album || target.title, imageUrl: firstTrack.imageUrl || target.imageUrl, artists: target.artists };
       }
       if (!isActive()) return;
-      navigate(buildListenRoute({ ...track, artist, streamingService }));
+      // Pass the full credit and the cover so Listen shows the song as it
+      // really is, not the row's artist name over the artist's photo.
+      navigate(buildListenRoute({ ...track, artist, streamingService, collaborators: track.artists, art: track.imageUrl }));
       onStarted?.();
     } catch {
       if (isActive()) setError("Couldn't load this release. Please try again.");

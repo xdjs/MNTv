@@ -33,6 +33,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { getAppleDeveloperToken } from "../_shared/apple-token.ts";
 import { geminiGenerate, MODELS } from "../_shared/llm.ts";
 import { isSubjectImageQuery, isUsableImageQuery } from "../_shared/nuggetImageSubject.ts";
+import { ImageKeySet, mayReuseArtistPhoto, pickVerifiedArticleImage, type ImageData } from "../_shared/nuggetImageFallback.ts";
 import { CONSTITUTION_PREAMBLE, CONSTITUTION_WRITER_RULES, CONSTITUTION_SCORING_CRITERIA, MAX_CONSTITUTION_SCORE } from "./constitution.ts";
 
 // Admin client for the server-side nugget_cache upsert. Module-level so we
@@ -754,7 +755,7 @@ function isActualImageUrl(url: string): boolean {
 // Each nugget owns a contiguous window of Exa citIndex values. Search
 // call sites must derive their citIndexStart from CITATION_GROUP below —
 // not from the literal 10 — so the grouping stays consistent with
-// resolveExaImageForNugget.
+// articleImageCandidates.
 const CITATION_GROUP_SIZE = 10;
 // Number of nuggets streamed per SSE response (artist, track|context, discovery).
 const NUGGET_COUNT = 3;
@@ -786,32 +787,43 @@ function buildWriterNonNegotiables(artist: string, extras: string[] = []): strin
   return `WRITING RULES — NON-NEGOTIABLE:\n${base}${extraBlock}`;
 }
 
-// Picks an unused Exa citation image for a nugget, preferring the nugget's
-// own citation group and falling back to any unused image. Mutates the
-// target with _resolvedImageUrl / _resolvedImageTitle and records the URL
-// in usedImageUrls. Returns the chosen citation (for logging), or null if
-// the target already had an image resolved or no unused image was available.
-function resolveExaImageForNugget(
-  target: { _resolvedImageUrl?: string; _resolvedImageTitle?: string },
-  nuggetIndex: number,
-  exaCitationsStrict: ExaCitation[],
-  usedImageUrls: Set<string>,
-): ExaCitation | null {
-  if (target._resolvedImageUrl) return null;
+// Exa citation images a nugget could fall back to: its own citation group
+// first, then any other. Filtering for use and identity happens in
+// pickVerifiedArticleImage.
+function articleImageCandidates(nuggetIndex: number, exaCitationsStrict: ExaCitation[]): string[] {
   const groupStart = nuggetIndex * CITATION_GROUP_SIZE;
   const groupEnd = groupStart + CITATION_GROUP_SIZE;
-  const usable = (c: ExaCitation) =>
-    !!c.imageUrl && !usedImageUrls.has(c.imageUrl) && !isGarbageImage(c.imageUrl) && isActualImageUrl(c.imageUrl);
-  const match =
-    exaCitationsStrict.find((c) => c.citIndex >= groupStart && c.citIndex < groupEnd && usable(c)) ??
-    exaCitationsStrict.find(usable);
-  if (match?.imageUrl) {
-    target._resolvedImageUrl = match.imageUrl;
-    target._resolvedImageTitle = match.title;
-    usedImageUrls.add(match.imageUrl);
-    return match;
+  const usable = (c: ExaCitation) => !!c.imageUrl && !isGarbageImage(c.imageUrl) && isActualImageUrl(c.imageUrl);
+  const own = exaCitationsStrict.filter((c) => c.citIndex >= groupStart && c.citIndex < groupEnd && usable(c));
+  const rest = exaCitationsStrict.filter((c) => !own.includes(c) && usable(c));
+  return [...own, ...rest].map((c) => c.imageUrl!.trim());
+}
+
+/**
+ * Does `candidate` show the same person as `reference` (the artist's
+ * streaming-service photo)? Article images fall back under the artist's
+ * name, and an article that mentions the artist often leads with someone
+ * else. Any failure reads as "no".
+ */
+async function showsSamePerson(artist: string, reference: ImageData, candidate: ImageData): Promise<boolean> {
+  const res = await geminiGenerate(MODELS.fast, {
+    contents: [{
+      role: "user",
+      parts: [
+        { text: `Image 1 is a photo of the musician ${artist}. Does image 2 clearly show that same person? Answer false for other people, a crowd where they cannot be identified, artwork, flyers, logos or text. Reply only with JSON: {"same": true} or {"same": false}` },
+        { inlineData: { mimeType: reference.mimeType, data: reference.base64 } },
+        { inlineData: { mimeType: candidate.mimeType, data: candidate.base64 } },
+      ],
+    }],
+    generationConfig: { temperature: 0, maxOutputTokens: 20, responseMimeType: "application/json" },
+  }, { timeoutMs: 5000 });
+  if (!res.ok) return false;
+  const data = await res.json();
+  try {
+    return JSON.parse(data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "").same === true;
+  } catch {
+    return false;
   }
-  return null;
 }
 
 // ── Word-boundary matching helper ─────────────────────────────────────
@@ -1194,6 +1206,8 @@ async function resolveStreamedNuggetImage(
     exaCitationsStrict: ExaCitation[];
     usedImageUrls: Set<string>;
     artistImageUrl?: string;
+    /** The artist photo as image data, fetched once per request. */
+    artistReference: () => Promise<ImageData | null>;
   },
 ): Promise<void> {
   if (n._resolvedImageUrl) return;
@@ -1214,17 +1228,29 @@ async function resolveStreamedNuggetImage(
     } catch { /* fall through to generic images */ }
   }
 
-  let picked = !!resolveExaImageForNugget(n, opts.citationGroup, opts.exaCitationsStrict, usedImageUrls);
+  // Article images are captioned as the artist, so each must load and
+  // actually show the artist (no Cherele captioned "Pete Rango", no 404s).
+  const articleImage = await pickVerifiedArticleImage(
+    articleImageCandidates(opts.citationGroup, opts.exaCitationsStrict),
+    usedImageUrls,
+    {
+      fetchImage: fetchImageAsBase64,
+      samePerson: (reference, candidate) => showsSamePerson(artist, reference, candidate),
+      reference: await opts.artistReference(),
+    },
+  );
+  if (articleImage) take(articleImage, artist);
+  let picked = !!articleImage;
   if (!picked && isUsableImageQuery(n.imageSearchQuery) && !isSubjectImageQuery(n.imageSearchQuery, artist)) {
     try {
       const wiki = await resolveNuggetImage(n.imageSearchQuery);
       if (wiki && !usedImageUrls.has(wiki.url)) { take(wiki.url, wiki.title); picked = true; }
     } catch { /* stream without image */ }
   }
-  if (!picked && opts.artistImageUrl) {
-    // The artist photo may repeat across nuggets — it's the deliberate fallback.
-    n._resolvedImageUrl = opts.artistImageUrl;
-    n._resolvedImageTitle = artist;
+  if (!picked && opts.artistImageUrl && mayReuseArtistPhoto(n.kind, opts.artistImageUrl, usedImageUrls)) {
+    // Artist nuggets may repeat the artist photo. Others leave the image
+    // empty once it's on screen, and the client shows the track's cover.
+    take(opts.artistImageUrl, artist);
     picked = true;
   }
   if (picked) n.imageCaption = artist;
@@ -3396,7 +3422,11 @@ Do not invent URLs. Do not invent publishers. Do not invent quotes.`;
     //           3) Wikipedia/Commons via Gemini's imageSearchQuery — specific thing search
     //           4) Exa citation fallback — any unused Exa image from same group
     //           5) Frontend falls back to Spotify album art
-    const usedImageUrls = new Set<string>();
+    // Compares photos, not URL strings: one Apple photo at two sizes is one image.
+    const usedImageUrls = new ImageKeySet();
+    let artistReferencePromise: Promise<ImageData | null> | null = null;
+    const artistReference = () =>
+      (artistReferencePromise ??= safeSpotifyArtistImageUrl ? fetchImageAsBase64(safeSpotifyArtistImageUrl) : Promise.resolve(null));
 
     // Build label→URL map from image candidates for multimodal resolution
     const imageLabelMap = new Map<string, { sourceUrl: string; citTitle: string }>();
@@ -3867,6 +3897,7 @@ Return ONLY valid JSON:
                   exaCitationsStrict,
                   usedImageUrls,
                   artistImageUrl: safeSpotifyArtistImageUrl,
+                  artistReference,
                 });
 
                 // ── Assemble + validate ──
@@ -4051,6 +4082,7 @@ Return ONLY valid JSON:
         exaCitationsStrict,
         usedImageUrls,
         artistImageUrl: safeSpotifyArtistImageUrl,
+        artistReference,
       })
     ));
     console.timeEnd("[Timing] Wiki image resolution"); _te("wikiImages");

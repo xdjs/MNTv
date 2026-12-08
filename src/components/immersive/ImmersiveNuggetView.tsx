@@ -11,6 +11,7 @@ import TypewriterText from "./TypewriterText";
 import SwipeableNuggetStack from "./SwipeableNuggetStack";
 import MiniPlayer from "./MiniPlayer";
 import { useNuggetPacer } from "./useNuggetPacer";
+import { nuggetHoldMs } from "@/lib/nuggetPacing";
 import { useBookmarks } from "@/hooks/useBookmarks";
 import { isSafeUrl } from "@/lib/urlSafety";
 import { RecommendedArtistButton, RecommendedTrackButton } from "./RecommendedButtons";
@@ -101,11 +102,6 @@ const CUE_FADE_DISTANCE_PX = 90;
  *  a full screen so the headline stays partly visible and the movement
  *  reads as "there's more below this" rather than a page jump. */
 const CUE_SCROLL_TARGET_RATIO = 0.72;
-
-// Minimum time a nugget stays on-screen before auto-advance can swap it out.
-// Tuning knob for the streaming pacing — keeps freshly-streamed nuggets
-// readable without yanking the user mid-sentence.
-const MIN_DISPLAY_MS = 10_000;
 
 const KIND_LABELS: Record<string, string> = {
   artist: "The Artist",
@@ -282,12 +278,16 @@ export default function ImmersiveNuggetView({
     setDeepDiveText(null);
   }, []);
 
+  // Each card is held long enough to type out and read its headline, and
+  // nothing advances while the reader is in the body or a deep dive.
+  const [readingBody, setReadingBody] = useState(false);
   const { cancelPending: cancelPacerQueue } = useNuggetPacer({
     nuggets,
     unlockedIds,
     trackKey,
     onShow: showNugget,
-    minDisplayMs: MIN_DISPLAY_MS,
+    minDisplayMs: nuggetHoldMs(nuggets[activeIndex]?.headline || nuggets[activeIndex]?.text),
+    paused: readingBody || deepDiveLoading,
   });
 
   // ── Initial unlock ─────────────────────────────────────────────────
@@ -370,6 +370,8 @@ export default function ImmersiveNuggetView({
   // doesn't re-render on every scroll frame. Tied to pointer-events so a
   // faded-out cue isn't tappable.
   const handleBodyScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    // Bails out unless the reader crosses the fold, so no per-frame renders.
+    setReadingBody(e.currentTarget.scrollTop > CUE_FADE_DISTANCE_PX);
     const o = Math.max(0, 1 - e.currentTarget.scrollTop / CUE_FADE_DISTANCE_PX);
     if (cueRef.current) {
       cueRef.current.style.opacity = String(o);
@@ -396,6 +398,7 @@ export default function ImmersiveNuggetView({
   // so each new fact opens on its hook rather than mid-body.
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    setReadingBody(false);
     if (cueRef.current) {
       cueRef.current.style.opacity = "1";
       cueRef.current.style.pointerEvents = "";

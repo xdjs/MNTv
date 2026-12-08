@@ -69,3 +69,25 @@ it("preserves an explicit artist ID only for the selected service's exact record
   expect(buildListenRoute({ artist: "LIL LIL", artistId: "selected-id", title: "Song", uri: "spotify:track:exact", streamingService: "Spotify" })).toContain("?artistId=selected-id");
   expect(buildListenRoute({ artist: "LIL LIL", artistId: "spotify-id", title: "Song", uri: "spotify:track:exact", streamingService: "Apple Music" })).not.toContain("artistId");
 });
+
+describe("buildListenRoute credits and art", () => {
+  it("carries collaborators so the player shows every primary artist", () => {
+    const route = buildListenRoute({ artist: "Pete Rango", title: "KILL EM", collaborators: ["jnthn"], streamingService: "Apple Music" });
+    expect(new URLSearchParams(route.split("?")[1]).getAll("collaborator")).toEqual(["jnthn"]);
+  });
+
+  it("drops the primary artist from collaborators", () => {
+    const route = buildListenRoute({ artist: "Pete Rango", title: "KILL EM", collaborators: ["Pete Rango", "jnthn"] });
+    expect(new URLSearchParams(route.split("?")[1]).getAll("collaborator")).toEqual(["jnthn"]);
+  });
+
+  it("carries the track's cover art so Listen never uses the artist photo as the cover", () => {
+    const route = buildListenRoute({ artist: "Pete Rango", title: "KILL EM", art: "https://img.example/cover.jpg" });
+    expect(new URLSearchParams(route.split("?")[1]).get("art")).toBe("https://img.example/cover.jpg");
+  });
+
+  it("ignores unsafe art URLs", () => {
+    const route = buildListenRoute({ artist: "A", title: "B", art: "javascript:alert(1)" });
+    expect(route).not.toContain("art=");
+  });
+});

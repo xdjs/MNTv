@@ -37,6 +37,9 @@ export interface ArtistUpdate {
    *  client navigate to /listen/ with a URI Spotify can actually play. */
   relatedTrackTitle?: string;
   relatedAlbumName?: string;
+  /** Every artist credited on the related track, primary first. Absent
+   *  on rows cached before the field existed. */
+  relatedTrackArtists?: string[];
 }
 
 /** A top artist paired with their updates. Stays null while loading. */

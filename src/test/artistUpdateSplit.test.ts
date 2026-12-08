@@ -222,3 +222,12 @@ describe("resolvePlayTarget", () => {
     expect(resolvePlayTarget(unresolved, [])).toBeNull();
   });
 });
+
+describe("play target credits", () => {
+  it("keeps every credited artist on the play target", () => {
+    const u = update({ kind: "track", headline: "KILL EM", body: "", relatedTrackTitle: "KILL EM", relatedTrackUri: "apple:song:1", relatedTrackArtists: ["Pete Rango", "jnthn"], artistImageUrl: "https://img.example/cover.jpg" });
+    const { tracks } = splitArtistUpdates([u]);
+    expect(tracks[0].artists).toEqual(["Pete Rango", "jnthn"]);
+    expect(tracks[0].imageUrl).toBe("https://img.example/cover.jpg");
+  });
+});

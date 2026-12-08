@@ -351,3 +351,49 @@ describe("useNuggetPacer", () => {
     expect(onShow).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("useNuggetPacer — reading-aware", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const nuggets = [{ id: "a" }, { id: "b" }];
+
+  it("holds back the next nugget while the reader is paused", () => {
+    const onShow = vi.fn();
+    const { rerender } = renderHook(
+      ({ unlockedIds, paused }) => useNuggetPacer({ nuggets, unlockedIds, trackKey: "t", onShow, minDisplayMs: 10_000, paused }),
+      { initialProps: { unlockedIds: new Set(["a"]), paused: false } },
+    );
+    act(() => rerender({ unlockedIds: new Set(["a", "b"]), paused: true }));
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(onShow).toHaveBeenCalledTimes(1);
+  });
+
+  it("after the reader comes back, waits a grace period before advancing", () => {
+    const onShow = vi.fn();
+    const { rerender } = renderHook(
+      ({ unlockedIds, paused }) => useNuggetPacer({ nuggets, unlockedIds, trackKey: "t", onShow, minDisplayMs: 10_000, paused }),
+      { initialProps: { unlockedIds: new Set(["a"]), paused: true } },
+    );
+    act(() => rerender({ unlockedIds: new Set(["a", "b"]), paused: true }));
+    act(() => { vi.advanceTimersByTime(60_000); });
+    act(() => rerender({ unlockedIds: new Set(["a", "b"]), paused: false }));
+    act(() => { vi.advanceTimersByTime(3_000); });
+    expect(onShow).toHaveBeenCalledTimes(1);
+    act(() => { vi.advanceTimersByTime(1_500); });
+    expect(onShow).toHaveBeenLastCalledWith(1);
+  });
+
+  it("uses the hold time of the nugget on screen when it changes", () => {
+    const onShow = vi.fn();
+    const { rerender } = renderHook(
+      ({ unlockedIds, minDisplayMs }) => useNuggetPacer({ nuggets, unlockedIds, trackKey: "t", onShow, minDisplayMs }),
+      { initialProps: { unlockedIds: new Set(["a"]), minDisplayMs: 10_000 } },
+    );
+    act(() => rerender({ unlockedIds: new Set(["a", "b"]), minDisplayMs: 20_000 }));
+    act(() => { vi.advanceTimersByTime(15_000); });
+    expect(onShow).toHaveBeenCalledTimes(1);
+    act(() => { vi.advanceTimersByTime(5_000); });
+    expect(onShow).toHaveBeenLastCalledWith(1);
+  });
+});

@@ -20,6 +20,8 @@ export interface PlayableTrack {
    *  artistImageUrl, so a track tile can look like the rest of the
    *  cards instead of a bare pill. */
   imageUrl?: string;
+  /** Every credited artist, primary first. Collabs list more than one. */
+  artists?: string[];
 }
 
 export interface ArtistLanes {
@@ -50,6 +52,7 @@ function toPlayableTrack(update: ArtistUpdate): PlayableTrack | null {
     // artist photo — see buildReleaseUpdate in the artist-updates
     // edge function.
     imageUrl: update.artistImageUrl || undefined,
+    ...(update.relatedTrackArtists?.length ? { artists: update.relatedTrackArtists } : {}),
   };
 }
 
