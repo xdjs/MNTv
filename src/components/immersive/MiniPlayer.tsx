@@ -2,6 +2,8 @@ import { useRef, useState, useCallback, useEffect } from "react";
 import RemoteImage from "@/components/RemoteImage";
 import { Play, Pause, SkipBack, SkipForward } from "lucide-react";
 
+const formatTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
 interface MiniPlayerProps {
   artUrl: string;
   trackTitle: string;
@@ -124,7 +126,14 @@ export default function MiniPlayer({
               </p>
             )}
           </div>
-          <p className="text-xs text-white/40 truncate">{artist}</p>
+          <div className="flex items-baseline gap-2 min-w-0">
+            <p className="text-xs text-white/40 truncate">{artist}</p>
+            {duration > 0 && (
+              <span className="text-[10px] tabular-nums text-white/40 flex-shrink-0">
+                {formatTime((displayProgress / 100) * duration)} / {formatTime(duration)}
+              </span>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-1 flex-shrink-0">
           <button aria-label="Previous track" disabled={!onPrev} className={`h-8 w-8 flex items-center justify-center transition-transform ${onPrev ? "active:scale-90" : "opacity-30 cursor-not-allowed"}`} onClick={onPrev}>

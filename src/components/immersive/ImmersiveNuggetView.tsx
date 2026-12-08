@@ -15,6 +15,7 @@ import { nuggetHoldMs } from "@/lib/nuggetPacing";
 import { useBookmarks } from "@/hooks/useBookmarks";
 import { isSafeUrl } from "@/lib/urlSafety";
 import { RecommendedArtistButton, RecommendedTrackButton } from "./RecommendedButtons";
+import ArtistMentionText from "./ArtistMentionText";
 
 interface ImmersiveNuggetViewProps {
   nuggets: Nugget[];
@@ -632,7 +633,7 @@ export default function ImmersiveNuggetView({
             so it's off-screen at scroll=0. User scrolls down to read. */}
         <div className="px-5 pt-6 pb-8 bg-black relative z-10">
           <p className="text-sm leading-relaxed text-white/60 mb-4">
-            {activeNugget?.text}
+            <ArtistMentionText text={activeNugget?.text ?? ""} artists={activeNugget?.mentionedArtists} />
           </p>
 
           {deepDiveText && (

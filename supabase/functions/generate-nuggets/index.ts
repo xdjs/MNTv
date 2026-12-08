@@ -2,6 +2,7 @@ import { authorizePaidVerification } from "../_shared/authorizePaidVerification.
 import { normalizeCacheDuration } from "../_shared/normalizeCacheDuration.ts";
 import { persistStreamedNuggets } from "../_shared/persistStreamedNuggets.ts";
 import { nuggetCacheKey } from "../_shared/nuggetCacheKey.ts";
+import { mentionedArtists } from "../_shared/mentionedArtists.ts";
 import { generateVerifiedDeepDive } from "../_shared/generateVerifiedDeepDive.ts";
 import { verifyFactSources } from "../_shared/verifyFactSources.ts";
 import { hasFactEvidence } from "../_shared/hasFactEvidence.ts";
@@ -2421,6 +2422,7 @@ Return ONLY valid JSON:
       ${imageFieldExample}
       "imageSearchQuery": "the most visual specific thing this nugget names other than ${artist} — a person, building/place, ensemble, studio or instrument — written exactly as its Wikipedia article title (e.g. 'Tottenham House', 'Colin Greenwood', 'Spike Stent'); omit if the nugget is only about ${artist}",
       "imageCaption": "6-12 word caption",
+      "mentionedArtists": ["every OTHER musician or band the headline or text names (collaborators, influences, recommendations), spelled exactly as written in the copy; [] if none. Never ${artist}."],
       "recommendedArtist": { "name": "OMIT unless kind is discovery. The ONE artist this nugget points the listener toward — exactly as you named them in the text, no extra words." },
       "recommendedTrack": { "artist": "...", "title": "OMIT unless you named a specific song to start with. Must be a real track by recommendedArtist that you actually referenced." },
       "source": {
@@ -3573,6 +3575,10 @@ Do not invent URLs. Do not invent publishers. Do not invent quotes.`;
           locator: source.locator,
         },
       };
+      // Other artists the copy names (collaborators, influences,
+      // recommendations): the app links each to its artist page.
+      const linked = mentionedArtists(n.mentionedArtists, `${headline} ${text}`, [artist]);
+      if (linked.length) result.mentionedArtists = linked;
       // Contextual image
       if (n._resolvedImageUrl) {
         const cleaned = cleanImageUrl(n._resolvedImageUrl);
@@ -3795,6 +3801,7 @@ Return ONLY valid JSON:
     "listenFor": ${def.listenFor},
     "imageSearchQuery": "the most visual specific thing this nugget names other than ${artist} — a person, building/place, ensemble, studio or instrument — written exactly as its Wikipedia article title (e.g. 'Tottenham House', 'Colin Greenwood', 'Spike Stent'); omit if the nugget is only about ${artist}",
     "imageCaption": "6-12 word caption",
+    "mentionedArtists": ["every OTHER musician or band the headline or text names (collaborators, influences, recommendations), spelled exactly as written in the copy; [] if none. Never ${artist}."],
     "source": {
       "type": "youtube|article|interview",
       "title": "Source title",

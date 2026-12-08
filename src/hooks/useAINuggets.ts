@@ -4,6 +4,7 @@ import { preparePreGenCacheEntry } from "@/lib/preGenCachePrefill";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import type { FactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { shouldFireNextWave } from "@/lib/shouldFireNextWave";
 import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 import type { Nugget, Source } from "@/mock/types";
@@ -32,6 +33,8 @@ interface AINuggetData {
   /** Artist a discovery nugget points the listener toward. Populated by
    *  generate-nuggets; drives the "Open {Artist}" button. */
   recommendedArtist?: { name: string; spotifyArtistId?: string };
+  /** Other artists the copy names; linked in the nugget body. */
+  mentionedArtists?: string[];
   /** Specific track to start with, when the nugget named one. */
   recommendedTrack?: { artist: string; title: string; spotifyTrackUri?: string };
   source: {
@@ -170,6 +173,7 @@ export function makeNugget(n: AINuggetData, nuggetId: string, sourceId: string, 
     // conditionally on data nothing ever supplied.
     recommendedArtist: n.recommendedArtist,
     recommendedTrack: n.recommendedTrack,
+    mentionedArtists: n.mentionedArtists,
   };
 }
 
@@ -1189,32 +1193,24 @@ export function useAINuggets(
   // "first nugget fast" which only applies to wave 1; waves 2/3 arrive
   // in the background while the user reads wave 1's content.
   useEffect(() => {
-    if (currentWaveRef.current >= 3) return;        // cap reached
-    if (waveInFlightRef.current) return;            // already generating
-    if (nuggets.length === 0) return;               // wave 1 not yet landed
-    if (!durationSec || durationSec < 90) return;   // track too short
-    // Removed `if (!isPlaying) return;` — a deliberate pause shouldn't
-    // halt background research. The "not enough time left" gate below
-    // already covers the meaningful case where there's no remaining
-    // playback to spend the nuggets on. Pete: "I noticed I never
-    // received [wave-2 nuggets] because I was paused."
-    if (cancelledRef.current) return;               // track changed / unmount
-    if (Date.now() < waveCooldownUntilRef.current) return;  // recent failure, cooldown
-    if (waveExhaustedRef.current) return;           // server returned 0 — no more for this track
-
-    // Tap fan-out if we served from cache but only
-    // have a single nugget (firstNuggetOnly partial), the user still
-    // needs the rest of the tier-scaled set generated. Previously
-    // `fromCache` blocked all wave extension which left every story
-    // tap at exactly 1 nugget. Allow wave 2 when below the tier's
-    // expected count.
-    const expectedForTier = tier === "nerd" ? 9 : tier === "curious" ? 6 : 3;
-    const isPartialCache = fromCache && nuggets.length < expectedForTier;
-    if (fromCache && !isPartialCache) return;       // full-set cache, nothing to extend
-
-    const lastTimestamp = Math.max(...nuggets.map((n) => n.timestampSec));
-    if (currentTime < lastTimestamp + 5) return;    // user still consuming
-    if (durationSec - currentTime < 45) return;     // not enough time left
+    // The gate lives in shouldFireNextWave (tested). `loading` stays true
+    // until wave 1's stream finishes; starting wave 2 earlier made two
+    // runs write the same facts (DERBY "100°", 2026-12-08).
+    const lastTimestamp = nuggets.length ? Math.max(...nuggets.map((n) => n.timestampSec)) : 0;
+    if (!shouldFireNextWave({
+      wave: currentWaveRef.current,
+      inFlight: waveInFlightRef.current,
+      waveOneStreaming: loading,
+      nuggetCount: nuggets.length,
+      lastTimestampSec: lastTimestamp,
+      currentTimeSec: currentTime,
+      durationSec,
+      cooldownActive: Date.now() < waveCooldownUntilRef.current,
+      exhausted: waveExhaustedRef.current,
+      fromCache,
+      tier,
+      cancelled: cancelledRef.current,
+    })) return;
 
     const nextWave = currentWaveRef.current + 1;
     const waveTrackId = trackId;
@@ -1387,7 +1383,7 @@ export function useAINuggets(
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- nuggets/sources read at trigger time, not subscribed
-  }, [currentTime, nuggets.length, durationSec, isPlaying, trackId, artist, title, album, tier, fromCache, regenerateKey, listenCount, setNuggetCache]);
+  }, [currentTime, nuggets.length, loading, durationSec, isPlaying, trackId, artist, title, album, tier, fromCache, regenerateKey, listenCount, setNuggetCache]);
 
   const supportedNuggets = useMemo(() => nuggets.filter(n => isShowableNugget(n, sources.get(n.sourceId))), [nuggets, sources]);
   return { nuggets: supportedNuggets, sources, loading, error, listenCount, artistSummary, fromCache, waveLoading };
