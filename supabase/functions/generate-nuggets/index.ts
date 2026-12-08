@@ -35,6 +35,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { getAppleDeveloperToken } from "../_shared/apple-token.ts";
 import { geminiGenerate, MODELS } from "../_shared/llm.ts";
 import { isSubjectImageQuery, isUsableImageQuery } from "../_shared/nuggetImageSubject.ts";
+import { copyNamesImageSubject } from "../_shared/copyNamesImageSubject.ts";
 import { ImageKeySet, mayReuseArtistPhoto, pickVerifiedArticleImage, type ImageData } from "../_shared/nuggetImageFallback.ts";
 import { CONSTITUTION_PREAMBLE, CONSTITUTION_WRITER_RULES, CONSTITUTION_SCORING_CRITERIA, MAX_CONSTITUTION_SCORE } from "./constitution.ts";
 
@@ -1220,7 +1221,13 @@ async function resolveStreamedNuggetImage(
     usedImageUrls.add(url);
   };
 
-  if (isSubjectImageQuery(n.imageSearchQuery, artist)) {
+  // Only a subject the card itself names (see copyNamesImageSubject).
+  const namedSubject = isSubjectImageQuery(n.imageSearchQuery, artist)
+    && copyNamesImageSubject(n.imageSearchQuery, `${n.headline ?? ""} ${n.text ?? ""}`);
+  if (isSubjectImageQuery(n.imageSearchQuery, artist) && !namedSubject) {
+    console.log(`[Image] Dropping subject "${n.imageSearchQuery}" — not named in the nugget copy`);
+  }
+  if (namedSubject) {
     try {
       const subject = await resolveNuggetImage(n.imageSearchQuery);
       if (subject && !usedImageUrls.has(subject.url)) {
@@ -3417,6 +3424,12 @@ Do not invent URLs. Do not invent publishers. Do not invent quotes.`;
     for (const n of rawNuggets) {
       if (isSentinel(n.imageSearchQuery)) n.imageSearchQuery = undefined;
       if (isSentinel(n.imageCaption)) n.imageCaption = undefined;
+      // A subject the card never names would picture someone the reader
+      // can't place; drop it so the query is rebuilt from the copy.
+      if (isSubjectImageQuery(n.imageSearchQuery, artist) && !copyNamesImageSubject(n.imageSearchQuery, `${n.headline ?? ""} ${n.text ?? ""}`)) {
+        console.log(`[Image] Dropping subject "${n.imageSearchQuery}" — not named in the nugget copy`);
+        n.imageSearchQuery = undefined;
+      }
     }
 
     // Step 3.5: Resolve images for each nugget
