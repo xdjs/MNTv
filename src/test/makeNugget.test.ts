@@ -230,3 +230,10 @@ describe("makeNugget — recommendation passthrough", () => {
     expect(result.recommendedTrack).toBeUndefined();
   });
 });
+
+describe("makeNugget mentioned artists", () => {
+  it("carries the artists to link through to the nugget", () => {
+    const n = makeNugget({ headline: "DERBY found Frank Ocean", text: "Frank Ocean's Blonde.", kind: "discovery", mentionedArtists: ["Frank Ocean"], source: { type: "article", title: "t", publisher: "p" } } as Parameters<typeof makeNugget>[0], "n", "s", "t", 0);
+    expect(n.mentionedArtists).toEqual(["Frank Ocean"]);
+  });
+});

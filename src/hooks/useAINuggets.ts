@@ -33,6 +33,8 @@ interface AINuggetData {
   /** Artist a discovery nugget points the listener toward. Populated by
    *  generate-nuggets; drives the "Open {Artist}" button. */
   recommendedArtist?: { name: string; spotifyArtistId?: string };
+  /** Other artists the copy names; linked in the nugget body. */
+  mentionedArtists?: string[];
   /** Specific track to start with, when the nugget named one. */
   recommendedTrack?: { artist: string; title: string; spotifyTrackUri?: string };
   source: {
@@ -171,6 +173,7 @@ export function makeNugget(n: AINuggetData, nuggetId: string, sourceId: string, 
     // conditionally on data nothing ever supplied.
     recommendedArtist: n.recommendedArtist,
     recommendedTrack: n.recommendedTrack,
+    mentionedArtists: n.mentionedArtists,
   };
 }
 

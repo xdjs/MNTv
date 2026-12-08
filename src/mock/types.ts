@@ -75,6 +75,9 @@ export type Nugget = {
     name: string;
     spotifyArtistId?: string;
   };
+  /** Other artists the copy names (collaborators, influences), spelled as
+   *  printed; the body links each to its artist page. */
+  mentionedArtists?: string[];
   /** Optional track callout — same idea for a specific track. */
   recommendedTrack?: {
     artist: string;
