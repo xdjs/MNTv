@@ -1,6 +1,7 @@
 import { authorizePaidVerification } from "../_shared/authorizePaidVerification.ts";
 import { normalizeCacheDuration } from "../_shared/normalizeCacheDuration.ts";
 import { persistStreamedNuggets } from "../_shared/persistStreamedNuggets.ts";
+import { nuggetCacheKey } from "../_shared/nuggetCacheKey.ts";
 import { generateVerifiedDeepDive } from "../_shared/generateVerifiedDeepDive.ts";
 import { verifyFactSources } from "../_shared/verifyFactSources.ts";
 import { hasFactEvidence } from "../_shared/hasFactEvidence.ts";
@@ -2934,7 +2935,7 @@ Do not invent URLs. Do not invent publishers. Do not invent quotes.`;
       const fastUri = safeSpotifyTrackId ? `spotify:track:${safeSpotifyTrackId}`
         : safeAppleTrackId ? `apple:song:${safeAppleTrackId}` : "";
       const fastTrackId = `real::${artist}::${title}::::${fastUri}`;
-      const fastDbCacheKey = `${fastTrackId}::${tier}`;
+      const fastDbCacheKey = nuggetCacheKey({ artist, title, tier });
       const fastSourceId = `ai-src-${fastTrackId}-L1-0`;
       const fastNuggetId = `ai-nug-${fastTrackId}-L1-0`;
 
@@ -4169,7 +4170,7 @@ Return ONLY valid JSON:
       : "";
     const fallbackTrackId = `real::${artist}::${title}::::${fallbackUri}`;
     const fallbackTier = (rawTier === "curious" || rawTier === "nerd") ? rawTier : "casual";
-    const fallbackDbCacheKey = `${fallbackTrackId}::${fallbackTier}`;
+    const fallbackDbCacheKey = nuggetCacheKey({ artist, title, tier: fallbackTier });
 
     if (validatedNuggets.length > 0) {
       try {

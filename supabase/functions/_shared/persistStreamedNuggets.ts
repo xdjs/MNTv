@@ -1,3 +1,4 @@
+import { nuggetCacheKey } from "./nuggetCacheKey.ts";
 import { normalizeCacheDuration } from "./normalizeCacheDuration.ts";
 import { hasFactEvidence } from "./hasFactEvidence.ts";
 type Fact = { id?: string; headline?: string; text?: string; sourceId?: string; source?: Record<string, unknown>; [key: string]: unknown };
@@ -17,7 +18,7 @@ export async function persistStreamedNuggets(client: CacheClient | null, options
   const supported = options.nuggets.filter(n => hasFactEvidence(n, n.source));
   if (!supported.length) return false;
   const trackId = `real::${options.artist}::${options.title}::::${options.uri}`;
-  const key = `${trackId}::${options.tier}`;
+  const key = nuggetCacheKey({ artist: options.artist, title: options.title, tier: options.tier });
   try {
     const { data, error } = await client.from("nugget_cache").select("nuggets, sources").eq("track_id", key).maybeSingle();
     if (error) return false; // An unread row may hold earlier supported waves.

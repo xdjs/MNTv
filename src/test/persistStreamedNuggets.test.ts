@@ -12,7 +12,7 @@ const options = { artist: "Artist", title: "Track", uri: "spotify:track:id", tie
 it("replaces a legacy ready row with canonical supported streamed facts", async () => {
   const { db, upsert } = client({ nuggets: [{ headline: "Legacy", text: "Unverified", sourceId: "old" }], sources: {} });
   await persistStreamedNuggets(db, options);
-  expect(upsert.mock.calls[0][0].track_id).toBe("real::Artist::Track::::spotify:track:id::nerd");
+  expect(upsert.mock.calls[0][0].track_id).toBe("real::Artist::Track::::::nerd");
   expect(upsert.mock.calls[0][0].nuggets).toHaveLength(1);
   expect(upsert.mock.calls[0][0].status).toBe("ready");
 });

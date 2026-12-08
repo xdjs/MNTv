@@ -86,7 +86,7 @@ supabase/
 Key tables in Supabase (PostgreSQL with RLS):
 
 - **profiles**: User data — spotify display name, top artists/tracks (JSONB), calculated tier, linked to `auth.users`
-- **nugget_cache**: Pre-generated nuggets keyed by `track_id` — nuggets + sources as JSONB, public read-only
+- **nugget_cache**: Pre-generated nuggets keyed by `track_id` — nuggets + sources as JSONB, public read-only. Listening rows use `nuggetCacheKey()` (`supabase/functions/_shared/nuggetCacheKey.ts`): `real::<artist>::<title>::::::<tier>`, with no album or streaming-service URI, so every listener of a song at a tier shares one row regardless of service or account
 - **companion_cache**: Deep-dive content keyed by `track_key` + `listen_count_tier`, public read-only
 - **lastfm_cache**: Last.fm user data (top artists, recent tracks)
 - **companion_links**: QR code short URLs mapping `short_id` → track metadata
