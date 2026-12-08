@@ -19,6 +19,7 @@ import { verifyFactSources } from "../_shared/verifyFactSources.ts";
 import { validateArtistFact, type ArtistFactSource } from "../_shared/validateArtistFact.ts";
 import { matchesArtistResearch } from "../_shared/matchesArtistResearch.ts";
 import { researchAnchorTitles } from "../_shared/researchAnchorTitles.ts";
+import { verifiedSongSourceUrls } from "../_shared/verifiedSongSourceUrls.ts";
 import { selectUpdateArtist } from "../_shared/selectUpdateArtist.ts";
 import { fetchAppleUpdateCatalog } from "../_shared/appleUpdateCatalog.ts";
 import { getAppleDeveloperToken } from "../_shared/apple-token.ts";
@@ -486,6 +487,48 @@ async function researchArtistOnExa(
     return { snippets: "", citations: [] };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// ── Fallback research: pages verified for this artist's own songs ──────
+//
+// A name search can miss an artist whose name is a common word (DERBY,
+// 2026-12-08: 4 pages passed the identity check but held no story, while
+// the nugget pipeline had already verified a full interview for "100°").
+// Reuse the pages that verified nuggets cited for songs in this artist's
+// catalog, fetched fresh so the support check reads the whole page.
+async function researchFromVerifiedSongs(
+  artistName: string,
+  catalogTitles: string[],
+  apiKey: string,
+): Promise<{ snippets: string; citations: ArtistFactSource[] }> {
+  const empty = { snippets: "", citations: [] as ArtistFactSource[] };
+  if (!cacheAdminClient) return empty;
+  try {
+    const pattern = `real::${artistName.replace(/[\\%_]/g, (c) => `\\${c}`)}::%`;
+    const { data } = await cacheAdminClient.from("nugget_cache")
+      .select("track_id, sources").ilike("track_id", pattern).eq("status", "ready").limit(40);
+    const urls = verifiedSongSourceUrls((data ?? []) as { track_id: string; sources: unknown }[], artistName, catalogTitles);
+    if (!urls.length) return empty;
+    const res = await fetch("https://api.exa.ai/contents", {
+      method: "POST",
+      headers: { "x-api-key": apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: urls, text: { maxCharacters: 3500 }, livecrawl: "fallback" }),
+      signal: AbortSignal.timeout(EXA_TIMEOUT_MS),
+    });
+    if (!res.ok) return empty;
+    const pages = ((await res.json())?.results ?? []) as Array<{ url?: string; title?: string; text?: string }>;
+    const citations = pages
+      .filter((p) => p.url && p.text)
+      .map((p) => ({ title: p.title || "", url: p.url!, text: p.text!.slice(0, 2500) }));
+    const snippets = citations
+      .map((c, i) => `[Source ${i + 1}: "${c.title || "(no title)"}" — ${c.url}]\n${c.text}`)
+      .join("\n\n---\n\n");
+    console.log(`[artist-updates] ${artistName}: ${citations.length} page(s) from verified song research`);
+    return { snippets, citations };
+  } catch (e) {
+    console.warn(`[artist-updates] verified song research failed for ${artistName}:`, e);
+    return empty;
   }
 }
 
@@ -1109,7 +1152,7 @@ serve(async (req) => {
       exaResult.snippets.toLowerCase().includes(artistInfo.name.toLowerCase());
     const isSparse = exaResult.citations.length <= 1 && !artistMentionedInBody;
 
-    const facts = exaResult.citations.length === 0 ? [] : await generateArtistFacts({
+    let facts = exaResult.citations.length === 0 ? [] : await generateArtistFacts({
       artistName: artistInfo.name,
       tier,
       count: FACTS_PER_ARTIST,
@@ -1119,6 +1162,22 @@ serve(async (req) => {
       researchSnippets: isSparse ? "" : exaResult.snippets,
       sources: exaResult.citations,
     });
+
+    if (facts.length === 0 && exaApiKey) {
+      const songResearch = await researchFromVerifiedSongs(artistInfo.name, identity.titles, exaApiKey);
+      if (songResearch.citations.length) {
+        exaResult = songResearch;
+        facts = await generateArtistFacts({
+          artistName: artistInfo.name,
+          tier,
+          count: FACTS_PER_ARTIST,
+          sparse: false,
+          genres: artistInfo.genres,
+          researchSnippets: songResearch.snippets,
+          sources: songResearch.citations,
+        });
+      }
+    }
 
     const releaseAgeDays = release ? daysSince(release.release_date) : null;
     console.log(
