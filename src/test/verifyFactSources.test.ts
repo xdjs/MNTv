@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { verifyFactSources } from "../../supabase/functions/_shared/verifyFactSources";
+import { splitClaims, verifyFactSources } from "../../supabase/functions/_shared/verifyFactSources";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 const url = "https://agency.example/news/doggone";
 const excerpt = "doggone signed with Primary Talent International in March 2026.";
@@ -116,5 +116,57 @@ describe("reporting withheld facts", () => {
     const onWithheld = vi.fn();
     await verifyFactSources([fact], { googleKey: "test", pages: [page], onWithheld });
     expect(onWithheld).toHaveBeenCalledWith(fact, "not supported");
+  });
+});
+
+describe("per-sentence evidence", () => {
+  const doc = "Patrice Rushen was musical director for Janet Jackson's janet. tour, 1994. She also directed the Emmy Awards broadcasts in 1991 and 1992.";
+  const p = { url: "https://bio.example/rushen", title: "Bio", text: doc };
+  const story = { headline: "Patrice Rushen led the band on the janet. tour", text: "She was musical director for Janet Jackson's janet. tour in 1994. She also directed the Emmy Awards broadcasts.", source: { url: p.url } };
+  it("splits a story into its headline and sentences", () => {
+    expect(splitClaims(`${story.headline}\n${story.text}`)).toEqual([
+      "Patrice Rushen led the band on the janet. tour",
+      "She was musical director for Janet Jackson's janet. tour in 1994.",
+      "She also directed the Emmy Awards broadcasts.",
+    ]);
+  });
+  it("does not split at titles, abbreviations or initials", () => {
+    expect(splitClaims("Black Radio Exclusive nicknamed her Ms. Piano. Producer J. Y. Park and Dr. Freeze agreed.")).toEqual([
+      "Black Radio Exclusive nicknamed her Ms. Piano.",
+      "Producer J. Y. Park and Dr. Freeze agreed.",
+    ]);
+  });
+  const yes = (excerpt: string) => ({ supported: true, excerpt });
+  const no = { supported: false, excerpt: "" };
+  it("keeps a story whose headline and sentences all have quotes in the page", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply([{ index: 0, claims: [
+      yes("musical director for Janet Jackson's janet. tour"),
+      yes("musical director for Janet Jackson's janet. tour, 1994"),
+      yes("She also directed the Emmy Awards broadcasts"),
+    ] }])));
+    const [ok] = await verifyFactSources([story], { googleKey: "test", pages: [p], perSentence: true });
+    expect(ok.text).toBe(story.text);
+    expect(hasFactEvidence(ok, ok.source)).toBe(true);
+  });
+  it("removes a body sentence without a real quote and binds evidence to what remains", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply([{ index: 0, claims: [
+      yes("musical director for Janet Jackson's janet. tour"),
+      yes("musical director for the janet. tour from 1993 to 1995"), // not in the page
+      yes("She also directed the Emmy Awards broadcasts"),
+    ] }])));
+    const [ok] = await verifyFactSources([story], { googleKey: "test", pages: [p], perSentence: true });
+    expect(ok.text).toBe("She also directed the Emmy Awards broadcasts.");
+    expect(hasFactEvidence(ok, ok.source)).toBe(true);
+    expect(hasFactEvidence(story, ok.source)).toBe(false);
+  });
+  it("withholds a story whose headline is not supported", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply([{ index: 0, claims: [no, yes("musical director for Janet Jackson's janet. tour, 1994"), no] }])));
+    const onWithheld = vi.fn();
+    expect(await verifyFactSources([story], { googleKey: "test", pages: [p], perSentence: true, onWithheld })).toEqual([]);
+    expect(onWithheld).toHaveBeenCalledWith(story, "headline not supported");
+  });
+  it("withholds a story with no supported body sentence", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply([{ index: 0, claims: [yes("musical director for Janet Jackson's janet. tour"), no, no] }])));
+    expect(await verifyFactSources([story], { googleKey: "test", pages: [p], perSentence: true })).toEqual([]);
   });
 });

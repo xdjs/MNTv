@@ -5,7 +5,7 @@ import { nuggetCacheKey } from "../_shared/nuggetCacheKey.ts";
 import { mentionedArtists } from "../_shared/mentionedArtists.ts";
 import { generateVerifiedDeepDive } from "../_shared/generateVerifiedDeepDive.ts";
 import { verifyFactSources } from "../_shared/verifyFactSources.ts";
-import { buildSourcePassages, toCitIndex } from "../_shared/sourcePassages.ts";
+import { buildSourcePassages, COPIED_RUN_WORDS, longestSharedRun, retellsToldPassage, toCitIndex, usablePassageSources } from "../_shared/sourcePassages.ts";
 import { hasFactEvidence } from "../_shared/hasFactEvidence.ts";
 // ⚠ DEPLOY GUARD: Do NOT run `supabase functions deploy generate-nuggets`
 // from this branch.
@@ -3082,6 +3082,9 @@ Do not invent URLs. Do not invent publishers. Do not invent quotes.`;
     const EXA_API_KEY = Deno.env.get("EXA_API_KEY");
     let exaPromptContext: string | undefined;
     let exaCitations: ExaCitation[] | undefined;
+    // The artist's albums and songs from Spotify, used to keep pages about a
+    // same-named artist out of the writer's source passages.
+    let knownWorks: string[] = [];
     // Strict-filtered citations: only those mentioning the artist name.
     // Used for images and external links to prevent wrong-person contamination.
     let exaCitationsStrict: ExaCitation[] = [];
@@ -3127,6 +3130,7 @@ Do not invent URLs. Do not invent publishers. Do not invent quotes.`;
       checkTimeout();
 
       let artistAnswer = artistSearchResult;
+      knownWorks = [title, album ?? "", ...(phase1SpotifyInfo?.albumNames ?? []), ...(phase1SpotifyInfo?.topTrackNames ?? [])].filter(Boolean);
       const followers = phase1SpotifyInfo?.followers || 0;
       let nameCollisionDetected = false;
 
@@ -3729,15 +3733,24 @@ Do not invent URLs. Do not invent publishers. Do not invent years or quotes.`;
               // Every story is checked word for word against the one page it
               // cites, so the writer works from those pages, not from
               // summaries of them. The brief only suggests what is worth telling.
-              const sourcePassages = buildSourcePassages(exaCitations ?? []);
+              // Only use the discography filter when Spotify supplied one;
+              // title and album alone would drop ordinary artist profiles.
+              const passageSources = usablePassageSources(exaCitations ?? [], knownWorks.length > 2 ? knownWorks : []);
+              const sourcePassages = buildSourcePassages(passageSources);
+              console.log(`[Passages] ${passageSources.length} of ${(exaCitations ?? []).length} sources usable (discography filter ${knownWorks.length > 2 ? `on, ${knownWorks.length} works` : "off"})`);
+              const toldExcerpts: string[] = [];
               const passageRulesBlock = sourcePassages ? `
 
 SOURCE PASSAGES (the only material a story may state; cite one by its [CIT N]):
 ${sourcePassages}
 
 WRITING TO THE SOURCE — every story is checked against the single [CIT N] passage it cites and is thrown away if any part is not stated there:
-- Every claim in the headline AND the text must be stated in that one passage, about this same artist or recording.
+- The headline AND every sentence of the text must each be stated in that one passage, about this same artist or recording. Each sentence is checked for its own quote, including listening suggestions and closing lines.
+- Only cite a [CIT N] listed in SOURCE PASSAGES.
 - Do not add dates, numbers, places, names, causes, motives, praise, superlatives or adjectives the passage does not use.
+- Do not claim a connection, influence or legacy between people or works unless the passage states it.
+- Write in English; translate passages in other languages. Don't copy a passage's sentences or an article's headline word for word.
+- Replace relative times ("four years ago", "this year", "recently") with the year when the passage gives it; otherwise leave the time out.
 - The brief above can suggest which story to tell, but only tell it in the words of a passage that says it.
 - If no passage supports the story you are asked for, tell a different true detail from a passage rather than stretching one.` : "";
               const researchSection = (researchBlock
@@ -3792,11 +3805,31 @@ WRITING TO THE SOURCE — every story is checked against the single [CIT N] pass
               // if a nugget is skipped by validation, streamedIndex stays put
               // but defIdx keeps advancing, so the next nugget still maps to
               // its correct Exa citation window (artist=0, track=1, discovery=2).
-              for (let defIdx = 0; defIdx < nuggetDefs.length; defIdx++) {
+              // Top-ups: the fact check rejects some drafts, so while the
+              // listen is short of its count, time remains and there are more
+              // passages than stories told, write another story (rotating
+              // kinds). The check stays as strict; this only adds attempts.
+              const targetCount = nuggetDefs.length;
+              let topUps = 0;
+              const topUp = () => {
+                if (streamedNuggets.length >= targetCount || topUps >= targetCount) return false;
+                if (citationOptions.deadline - Date.now() < 25_000) return false;
+                if (toldExcerpts.length >= passageSources.length) return false;
+                const base = baseDefs[topUps % baseDefs.length];
+                const sameKind = nuggetDefs.filter((d) => d.kind === base.kind).length;
+                nuggetDefs.push({ ...base, includeArtistSummary: false, variantIdx: sameKind, variantTotal: sameKind + 1, baseIdx: topUps % baseDefs.length });
+                topUps++;
+                console.log(`[SSE] Top-up ${topUps}: ${streamedNuggets.length}/${targetCount} stories so far, writing another ${base.kind}`);
+                return true;
+              };
+              for (let defIdx = 0; defIdx < nuggetDefs.length || topUp(); defIdx++) {
                 if (Date.now() >= citationOptions.deadline - 1000) break;
                 const def = nuggetDefs[defIdx];
                 _ts(`writer_${def.kind}`);
                 const allPrevHeadlines = [...prevHeadlines, ...generatedHeadlines];
+                const toldBlock = toldExcerpts.length > 0
+                  ? `\nThese source passages have already been told in this listen. Tell a different fact, not one of these:\n${toldExcerpts.map(e => `- "${e.slice(0, 300)}"`).join("\n")}`
+                  : "";
                 const nonRepeat = allPrevHeadlines.length > 0
                   ? `\nDo NOT repeat or closely rephrase any of these previously shown headlines:\n${allPrevHeadlines.map(h => `- "${h}"`).join("\n")}`
                   : "";
@@ -3813,7 +3846,7 @@ ${tierConfig.assumedKnowledge}
 ${buildWriterNonNegotiables(artist)}
 
 SOURCES: Match facts to [CIT N] citations via "citIndex". Do not invent URLs.
-${nonRepeat}
+${nonRepeat}${toldBlock}
 
 TASK: Generate exactly ONE "${def.kind}" nugget.
 ${def.variantTotal > 1 ? `This is "${def.kind}" nugget #${def.variantIdx + 1} of ${def.variantTotal} for this listen — pick a DIFFERENT angle from the prior ${def.kind} nugget(s) above. No two ${def.kind} nuggets should overlap in subject, citation source, or framing. If the research only supports one strong ${def.kind} angle, return a nugget that pivots to an adjacent verifiable detail rather than padding the same story.\n` : ""}Focus: ${def.focus}
@@ -3947,7 +3980,7 @@ Return ONLY valid JSON:
                 // reader of the emitted nugget should see a coherent position.)
                 let withheldReason = "";
                 let [assembled] = await verifyFactSources([assembleNugget(nuggetData, streamedIndex)], {
-                  ...citationOptions, onWithheld: (_f, reason) => { withheldReason = reason; },
+                  ...citationOptions, perSentence: true, onWithheld: (_f, reason) => { withheldReason = reason; },
                 });
 
                 // ── One rewrite when the check rejects the wording ──
@@ -3956,11 +3989,20 @@ Return ONLY valid JSON:
                 // once; the rewrite faces the same check.
                 const citedIndex = toCitIndex(nuggetData.source?.citIndex);
                 const citedPage = citedIndex != null ? exaCitations?.find((c) => c.citIndex === citedIndex && c.text) : undefined;
+                // Copying a page's sentences is someone else's writing, often
+                // with stale wording ("four years ago"); send it to the rewrite.
+                const copiesSource = (n: any) => !!n && !!citedPage?.text &&
+                  longestSharedRun(`${n.headline ?? ""} ${n.text ?? ""}`, citedPage.text) >= COPIED_RUN_WORDS;
+                if (copiesSource(assembled)) {
+                  console.log(`[SSE] ${def.kind} copies its source's wording — rewriting: "${(assembled.headline ?? "").slice(0, 60)}"`);
+                  withheldReason = "copies the source wording";
+                  assembled = undefined;
+                }
                 if (!assembled && citedPage && withheldReason !== "source page unavailable" && citationOptions.deadline - Date.now() > 20_000) {
                   try {
                     const rewritePrompt = `${CONSTITUTION_PREAMBLE}
 
-This music story about ${artist} was rejected by a fact check (${withheldReason}): part of it is not stated in its source.
+This music story about ${artist} was rejected (${withheldReason}).
 
 STORY:
 ${JSON.stringify({ headline: nuggetData.headline, text: nuggetData.text })}
@@ -3968,7 +4010,7 @@ ${JSON.stringify({ headline: nuggetData.headline, text: nuggetData.text })}
 SOURCE [CIT ${citedIndex}] "${citedPage.title}":
 ${citedPage.text!.slice(0, 6000)}
 
-Rewrite the story so every claim in the headline and the text is stated in this source about ${artist}. Keep the most interesting true detail, keep it vivid through specifics rather than adjectives, and drop anything the source does not say. Add no dates, numbers, names, causes, motives or praise that the source does not state.
+Rewrite the story so the headline and EVERY sentence of the text are each stated in this source about ${artist}; each sentence will be checked for its own quote. Keep the most interesting true detail and make it interesting through its specifics, not adjectives. Drop anything the source does not say, including listening suggestions and closing remarks about what it led to or meant. Add no dates, numbers, names, causes, motives or praise that the source does not state. Write in English, and don't copy the source's sentences or headline word for word. Replace relative times like "four years ago" with the year the source gives, or leave them out.
 
 Return ONLY valid JSON: {"headline": "...", "text": "1-3 sentences", "quoteSnippet": "verbatim passage from the source supporting the whole story"}`;
                     const res = await geminiGenerate(MODELS.fast, {
@@ -3983,7 +4025,8 @@ Return ONLY valid JSON: {"headline": "...", "text": "1-3 sentences", "quoteSnipp
                           ...nuggetData, headline: rewrite.headline, text: rewrite.text,
                           source: { ...nuggetData.source, citIndex: citedIndex, quoteSnippet: rewrite.quoteSnippet ?? "" },
                         };
-                        [assembled] = await verifyFactSources([assembleNugget(nuggetData, streamedIndex)], citationOptions);
+                        [assembled] = await verifyFactSources([assembleNugget(nuggetData, streamedIndex)], { ...citationOptions, perSentence: true });
+                        if (copiesSource(assembled)) assembled = undefined;
                         console.log(`[SSE] Rewrite for ${def.kind} ${assembled ? "passed" : "still withheld"}`);
                       }
                     }
@@ -3992,6 +4035,15 @@ Return ONLY valid JSON: {"headline": "...", "text": "1-3 sentences", "quoteSnipp
                   }
                 }
                 if (!assembled) continue;
+
+                // A story that retells a passage already told this listen is
+                // a repeat in different words; drop it.
+                const excerpt = assembled.source?.citation?.excerpt ?? "";
+                if (retellsToldPassage(excerpt, toldExcerpts)) {
+                  console.log(`[SSE] Skipping ${def.kind} — retells a passage already told: "${(assembled.headline ?? "").slice(0, 60)}"`);
+                  continue;
+                }
+                if (excerpt) toldExcerpts.push(excerpt);
 
                 // ── Recommendation passthrough ──
                 // Discovery nuggets name an artist (and often a starting
@@ -4088,7 +4140,7 @@ Return ONLY valid JSON: {"headline": "...", "text": "1-3 sentences", "quoteSnipp
                   type: "nugget",
                   index: streamedIndex,
                   nugget: assembled,
-                  totalExpected: nuggetDefs.length,
+                  totalExpected: targetCount,
                 })}\n\n`;
                 try { streamController.enqueue(encoder.encode(event)); } catch { /* stream closed */ }
                 console.log(`[SSE] Streamed ${def.kind} nugget ${streamedIndex}: "${assembled.headline?.slice(0, 40)}"`);
