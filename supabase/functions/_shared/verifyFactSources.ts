@@ -50,15 +50,24 @@ export async function verifyFactSources<T extends Fact>(facts: T[], options: {
     if (!res.ok) { console.warn(`[FactEvidence] Support check failed: ${res.status}`); return []; }
     const data = await res.json();
     const parsed = JSON.parse(data.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}");
-    const normalize = (s: string) => s.normalize("NFKC").replace(/\s+/g, " ").trim();
+    // Pages use typographic punctuation the model often retypes plainly; the
+    // words must still match the document exactly.
+    const normalize = (s: string) => s.normalize("NFKC")
+      .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'").replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"')
+      .replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s*-\s*/g, " - ").replace(/\u2026/g, "...")
+      .replace(/\s+/g, " ").trim();
+    const withheld: string[] = [];
     const accepted = candidates.flatMap((fact, index) => {
       const check = Array.isArray(parsed.checks) ? parsed.checks.find((c: { index?: number }) => c.index === index) : undefined;
       const page = pages.get(fact.source!.url!)!;
-      if (check?.supported !== true || typeof check.excerpt !== "string" || normalize(check.excerpt).length < 40 || !normalize(page.text).includes(normalize(check.excerpt))) return [];
+      const reason = check?.supported !== true ? "not supported"
+        : typeof check.excerpt !== "string" || normalize(check.excerpt).length < 40 ? "excerpt too short"
+        : !normalize(page.text).includes(normalize(check.excerpt)) ? "excerpt not in document" : null;
+      if (reason) { withheld.push(`${reason}: ${(fact.headline || fact.text || "").slice(0, 80)}`); return []; }
       const citation: FactEvidence = { version: 1, headline: fact.headline ?? "", text: fact.text!, url: fact.source!.url!, excerpt: check.excerpt };
       return [{ ...fact, source: { ...fact.source!, title: page.title || fact.source!.title, publisher: new URL(page.url).hostname.replace(/^www\./, ""), verified: true, citation } }];
     });
-    console.log(`[FactEvidence] Supported ${accepted.length}/${candidates.length} facts from retrieved documents`);
+    console.log(`[FactEvidence] Supported ${accepted.length}/${candidates.length} facts from retrieved documents${withheld.length ? `; withheld: ${withheld.join(" | ")}` : ""}`);
     return accepted;
   } catch (error) { console.warn(`[FactEvidence] Withheld facts after ${error instanceof Error ? error.name : "verification failure"}`); return []; }
 }
