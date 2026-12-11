@@ -8,11 +8,17 @@ type Page = { url: string; title?: string; text: string };
  * it never substitutes another page or treats a working URL as verification. */
 export async function verifyFactSources<T extends Fact>(facts: T[], options: {
   googleKey?: string; exaKey?: string; pages?: Page[]; deadline?: number; maxDocumentCharacters?: number;
+  /** Called with each fact that is held back and why, so callers can log or rewrite it. */
+  onWithheld?: (fact: T, reason: string) => void;
 }): Promise<Array<T & { source: NonNullable<T["source"]> & { citation: FactEvidence; title?: string; publisher?: string; verified: boolean } }>> {
   const documentLimit = Math.max(40, Math.min(10000, options.maxDocumentCharacters ?? 10000));
   const remaining = () => Math.min(12000, (options.deadline ?? Infinity) - Date.now());
   if (!options.googleKey || remaining() <= 0) return [];
-  const eligible = facts.filter((fact) => {
+  const withhold = (fact: T, reason: string) => {
+    console.log(`[FactEvidence] Withheld (${reason}): ${(fact?.headline || fact?.text || "").slice(0, 80)}`);
+    options.onWithheld?.(fact, reason);
+  };
+  const isCheckable = (fact: T) => {
     if (!fact || typeof fact.text !== "string" || !fact.text.trim() || fact.text.length > 6000 || typeof fact.source?.url !== "string") return false;
     if (fact.headline !== undefined && (typeof fact.headline !== "string" || fact.headline.length > 500)) return false;
     try {
@@ -20,6 +26,11 @@ export async function verifyFactSources<T extends Fact>(facts: T[], options: {
       return ["http:", "https:"].includes(u.protocol) &&
         !["spotify.com", "apple.com", "google.com", "bing.com", "duckduckgo.com"].some(h => u.hostname === h || u.hostname.endsWith(`.${h}`));
     } catch { return false; }
+  };
+  const eligible = facts.filter((fact) => {
+    if (isCheckable(fact)) return true;
+    withhold(fact, "no checkable source link");
+    return false;
   });
   if (!eligible.length) return [];
   const pages = new Map((options.pages ?? []).filter(p => p.text).map(p => [p.url, p]));
@@ -40,7 +51,11 @@ export async function verifyFactSources<T extends Fact>(facts: T[], options: {
       }
     }
     if (remaining() <= 0) return [];
-    const candidates = eligible.filter(f => pages.has(f.source!.url!));
+    const candidates = eligible.filter(f => {
+      if (pages.has(f.source!.url!)) return true;
+      withhold(f, "source page unavailable");
+      return false;
+    });
     if (!candidates.length) return [];
     const inputs = candidates.map((f, index) => ({ index, headline: f.headline ?? "", text: f.text, document: pages.get(f.source!.url!)!.text.slice(0, documentLimit) }));
     const res = await geminiGenerate(MODELS.fast, {
@@ -63,7 +78,7 @@ export async function verifyFactSources<T extends Fact>(facts: T[], options: {
       const reason = check?.supported !== true ? "not supported"
         : typeof check.excerpt !== "string" || normalize(check.excerpt).length < 40 ? "excerpt too short"
         : !normalize(page.text).includes(normalize(check.excerpt)) ? "excerpt not in document" : null;
-      if (reason) { withheld.push(`${reason}: ${(fact.headline || fact.text || "").slice(0, 80)}`); return []; }
+      if (reason) { withheld.push(`${reason}: ${(fact.headline || fact.text || "").slice(0, 80)}`); options.onWithheld?.(fact, reason); return []; }
       const citation: FactEvidence = { version: 1, headline: fact.headline ?? "", text: fact.text!, url: fact.source!.url!, excerpt: check.excerpt };
       return [{ ...fact, source: { ...fact.source!, title: page.title || fact.source!.title, publisher: new URL(page.url).hostname.replace(/^www\./, ""), verified: true, citation } }];
     });

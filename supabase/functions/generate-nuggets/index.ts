@@ -5,6 +5,7 @@ import { nuggetCacheKey } from "../_shared/nuggetCacheKey.ts";
 import { mentionedArtists } from "../_shared/mentionedArtists.ts";
 import { generateVerifiedDeepDive } from "../_shared/generateVerifiedDeepDive.ts";
 import { verifyFactSources } from "../_shared/verifyFactSources.ts";
+import { buildSourcePassages, toCitIndex } from "../_shared/sourcePassages.ts";
 import { hasFactEvidence } from "../_shared/hasFactEvidence.ts";
 // ⚠ DEPLOY GUARD: Do NOT run `supabase functions deploy generate-nuggets`
 // from this branch.
@@ -2993,8 +2994,9 @@ Do not invent URLs. Do not invent publishers. Do not invent quotes.`;
       let resolvedUrl = "";
       let resolvedTitle = firstNugget.source?.title || "";
       let resolvedVerified = false;
-      if (firstExaCitations.length && typeof firstNugget.source?.citIndex === "number") {
-        const cit = firstExaCitations.find((c) => c.citIndex === firstNugget.source.citIndex);
+      const firstCitIndex = toCitIndex(firstNugget.source?.citIndex);
+      if (firstExaCitations.length && firstCitIndex != null) {
+        const cit = firstExaCitations.find((c) => c.citIndex === firstCitIndex);
         if (cit) { resolvedUrl = cit.url; resolvedTitle = cit.title || resolvedTitle; resolvedVerified = true; }
       }
 
@@ -3601,8 +3603,9 @@ Do not invent URLs. Do not invent publishers. Do not invent quotes.`;
         }
       }
       // Exa citation resolution
-      if (exaCitations?.length && source.citIndex != null) {
-        const cit = exaCitations.find((c) => c.citIndex === source.citIndex);
+      const citIndex = toCitIndex(source.citIndex);
+      if (exaCitations?.length && citIndex != null) {
+        const cit = exaCitations.find((c) => c.citIndex === citIndex);
         if (cit) {
           result.source.url = cit.url;
           if (cit.title) result.source.title = cit.title;
@@ -3723,9 +3726,23 @@ CITATION RULES — HARD constraints:
 5. If research is too thin to support a fact with two verifiable anchors, return fewer nuggets rather than fabricate.
 
 Do not invent URLs. Do not invent publishers. Do not invent years or quotes.`;
-              const researchSection = researchBlock
+              // Every story is checked word for word against the one page it
+              // cites, so the writer works from those pages, not from
+              // summaries of them. The brief only suggests what is worth telling.
+              const sourcePassages = buildSourcePassages(exaCitations ?? []);
+              const passageRulesBlock = sourcePassages ? `
+
+SOURCE PASSAGES (the only material a story may state; cite one by its [CIT N]):
+${sourcePassages}
+
+WRITING TO THE SOURCE — every story is checked against the single [CIT N] passage it cites and is thrown away if any part is not stated there:
+- Every claim in the headline AND the text must be stated in that one passage, about this same artist or recording.
+- Do not add dates, numbers, places, names, causes, motives, praise, superlatives or adjectives the passage does not use.
+- The brief above can suggest which story to tell, but only tell it in the words of a passage that says it.
+- If no passage supports the story you are asked for, tell a different true detail from a passage rather than stretching one.` : "";
+              const researchSection = (researchBlock
                 ? `RESEARCH BRIEF (verified):\n${researchBlock}${citationRulesBlock}`
-                : (exaPromptContext ? `RESEARCH MATERIAL (cite by [CIT N] index):\n${exaPromptContext}${citationRulesBlock}` : "");
+                : (exaPromptContext ? `RESEARCH MATERIAL (cite by [CIT N] index):\n${exaPromptContext}${citationRulesBlock}` : "")) + passageRulesBlock;
 
               const prevHeadlines = [...safePreviousNuggets];
               const generatedHeadlines: string[] = [];
@@ -3819,7 +3836,7 @@ Return ONLY valid JSON:
       "type": "youtube|article|interview",
       "title": "Source title",
       "publisher": "Real publisher name",
-      "citIndex": "<integer — the [CIT N] index of the research item backing this nugget>",
+      "citIndex": <integer — the N of the single [CIT N] passage that states everything in this nugget>,
       "quoteSnippet": "Verbatim passage supporting the entire headline and body from the selected citation"
     }
   }
@@ -3830,7 +3847,9 @@ Return ONLY valid JSON:
                   contents: [{ role: "user", parts: [{ text: singlePrompt }] }],
                   generationConfig: { temperature: effectiveTemp },
                 };
-                if (!exaPromptContext || isSparseData) {
+                // Search results can't be checked against a passage, so search
+                // only when there are no passages to write from.
+                if (!sourcePassages && (!exaPromptContext || isSparseData)) {
                   callBody.tools = [{ google_search: {} }];
                 }
 
@@ -3926,7 +3945,52 @@ Return ONLY valid JSON:
                 // keeping emitted IDs contiguous even when earlier defs were
                 // skipped. (assembleNugget doesn't read the index today, but any
                 // reader of the emitted nugget should see a coherent position.)
-                const [assembled] = await verifyFactSources([assembleNugget(nuggetData, streamedIndex)], citationOptions);
+                let withheldReason = "";
+                let [assembled] = await verifyFactSources([assembleNugget(nuggetData, streamedIndex)], {
+                  ...citationOptions, onWithheld: (_f, reason) => { withheldReason = reason; },
+                });
+
+                // ── One rewrite when the check rejects the wording ──
+                // Most rejections are a real fact told with words the page
+                // doesn't use. Give the writer the page and its own draft
+                // once; the rewrite faces the same check.
+                const citedIndex = toCitIndex(nuggetData.source?.citIndex);
+                const citedPage = citedIndex != null ? exaCitations?.find((c) => c.citIndex === citedIndex && c.text) : undefined;
+                if (!assembled && citedPage && withheldReason !== "source page unavailable" && citationOptions.deadline - Date.now() > 20_000) {
+                  try {
+                    const rewritePrompt = `${CONSTITUTION_PREAMBLE}
+
+This music story about ${artist} was rejected by a fact check (${withheldReason}): part of it is not stated in its source.
+
+STORY:
+${JSON.stringify({ headline: nuggetData.headline, text: nuggetData.text })}
+
+SOURCE [CIT ${citedIndex}] "${citedPage.title}":
+${citedPage.text!.slice(0, 6000)}
+
+Rewrite the story so every claim in the headline and the text is stated in this source about ${artist}. Keep the most interesting true detail, keep it vivid through specifics rather than adjectives, and drop anything the source does not say. Add no dates, numbers, names, causes, motives or praise that the source does not state.
+
+Return ONLY valid JSON: {"headline": "...", "text": "1-3 sentences", "quoteSnippet": "verbatim passage from the source supporting the whole story"}`;
+                    const res = await geminiGenerate(MODELS.fast, {
+                      contents: [{ role: "user", parts: [{ text: rewritePrompt }] }],
+                      generationConfig: { temperature: 0.4, responseMimeType: "application/json" },
+                    }, { signal: AbortSignal.timeout(Math.min(WRITER_CALL_TIMEOUT_MS, citationOptions.deadline - Date.now() - 5000)) });
+                    if (res.ok) {
+                      const data = await res.json();
+                      const rewrite = JSON.parse(data.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}");
+                      if (typeof rewrite.headline === "string" && typeof rewrite.text === "string") {
+                        nuggetData = {
+                          ...nuggetData, headline: rewrite.headline, text: rewrite.text,
+                          source: { ...nuggetData.source, citIndex: citedIndex, quoteSnippet: rewrite.quoteSnippet ?? "" },
+                        };
+                        [assembled] = await verifyFactSources([assembleNugget(nuggetData, streamedIndex)], citationOptions);
+                        console.log(`[SSE] Rewrite for ${def.kind} ${assembled ? "passed" : "still withheld"}`);
+                      }
+                    }
+                  } catch (e) {
+                    console.warn(`[SSE] Rewrite for ${def.kind} failed:`, e instanceof Error ? e.message : e);
+                  }
+                }
                 if (!assembled) continue;
 
                 // ── Recommendation passthrough ──
