@@ -97,3 +97,24 @@ describe("typographic punctuation", () => {
     log.mockRestore();
   });
 });
+describe("reporting withheld facts", () => {
+  it("names a fact with no checkable link instead of dropping it silently", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const onWithheld = vi.fn();
+    const noLink = { ...fact, source: {} as { url?: string } };
+    expect(await verifyFactSources([noLink], { googleKey: "test", pages: [page], onWithheld })).toEqual([]);
+    expect(onWithheld).toHaveBeenCalledWith(noLink, "no checkable source link");
+  });
+  it("names a fact whose source page could not be retrieved", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ results: [] }))));
+    const onWithheld = vi.fn();
+    expect(await verifyFactSources([fact], { googleKey: "test", exaKey: "test", onWithheld })).toEqual([]);
+    expect(onWithheld).toHaveBeenCalledWith(fact, "source page unavailable");
+  });
+  it("passes the check's reason for an unsupported fact", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply([{ index: 0, supported: false, excerpt: "" }])));
+    const onWithheld = vi.fn();
+    await verifyFactSources([fact], { googleKey: "test", pages: [page], onWithheld });
+    expect(onWithheld).toHaveBeenCalledWith(fact, "not supported");
+  });
+});
