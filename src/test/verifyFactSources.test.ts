@@ -80,3 +80,20 @@ it("bounds retrieved and verifier document sizes for companion submissions", asy
   expect(prompt).toContain("x".repeat(4000));
   expect(prompt).not.toContain("x".repeat(4001));
 });
+describe("typographic punctuation", () => {
+  it("accepts a real quote whose curly quotes, dashes or ellipses were retyped plainly", async () => {
+    const curly = "Rushen said, “I’d been arranging for Sheena — it was a dream job…” in a 1984 interview.";
+    const plain = "Rushen said, \"I'd been arranging for Sheena - it was a dream job...\" in a 1984 interview.";
+    const f = { headline: "Rushen arranged for Sheena Easton", text: "Rushen arranged for Sheena Easton.", source: { url } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply([{ index: 0, supported: true, excerpt: plain }])));
+    const [verified] = await verifyFactSources([f], { googleKey: "test", pages: [{ url, text: curly }] });
+    expect(verified?.source.verified).toBe(true);
+  });
+  it("logs why each fact was withheld", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply([{ index: 0, supported: true, excerpt: "An invented quotation which does not appear anywhere in the actual source." }])));
+    await verifyFactSources([fact], { googleKey: "test", pages: [page] });
+    expect(log.mock.calls.flat().join(" ")).toMatch(/excerpt not in document/);
+    log.mockRestore();
+  });
+});
