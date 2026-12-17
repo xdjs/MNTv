@@ -1,17 +1,28 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { makeTimestamp } from "./useAINuggets";
 import { playbackRequest, type PlayingTrack } from "@/lib/stories/playback";
-import { readStories, storySource, type StoryFeed } from "@/lib/stories/reader";
+import { storyStatus } from "@/lib/stories/storyStatus";
+import { followEmptyFeed } from "@/lib/stories/followEmptyFeed";
+import { requestArtistCoverage } from "@/lib/stories/requestArtistCoverage";
+import { STAGING_STORIES, readStories, storySource, type StoryFeed } from "@/lib/stories/reader";
 import { watchStoryRead } from "@/lib/stories/watchStoryRead";
 import type { Nugget, Source } from "@/mock/types";
 
 type Snapshot = { key: string; feed: StoryFeed | null | undefined };
 
 export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
-  getSpotifyToken: () => Promise<string | null>) {
+  getSpotifyToken: () => Promise<string | null>, playing = false) {
+  const attempted = useRef(new Set<string>());
+  const enabled = import.meta.env.VITE_AUTO_ARTIST_STORIES === "true" &&
+    import.meta.env.MNTV_BUILD_TARGET !== "production" && STAGING_STORIES;
   const key = input ? JSON.stringify(input) : "";
+  // Once a submission starts, pausing must not abort the acknowledgement.
+  // Switching recordings and hiding the page still cancel the observer.
+  const [startedKey, setStartedKey] = useState<string>();
+  const submit = enabled && (playing || startedKey === key) ? requestArtistCoverage : undefined;
   const [snapshot, setSnapshot] = useState<Snapshot>();
   useEffect(() => {
+    setStartedKey(previous => previous === key ? previous : undefined);
     if (!key) {
       setSnapshot(undefined);
       return;
@@ -19,10 +30,26 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
     const track: PlayingTrack = JSON.parse(key);
     return watchStoryRead<StoryFeed>(async signal => {
       const request = await playbackRequest(track, signal, getSpotifyToken);
-      if (!request || signal.aborted) return { stories: [], generating: false };
+      if (!request || signal.aborted) return { stories: [], generating: false, unmatched: true };
       return readStories(request, signal);
-    }, feed => setSnapshot({ key, feed }));
-  }, [key, getSpotifyToken]);
+    }, (feed, signal) => {
+      const publish = (value: Snapshot["feed"]) => setSnapshot(previous => {
+        // Pausing rechecks the feed. An idle GET is not a correction of a
+        // just-rejected submission. New work or a returned story supersedes it.
+        const prior = previous?.key === key ? previous.feed : undefined;
+        if (value?.gap && !value.generating && !value.research && !value.limited && !value.delayed &&
+          (prior?.research === "failed" || prior?.research === "finished" || prior?.research === "disabled" || prior?.limited)) {
+          return previous;
+        }
+        return { key, feed: value };
+      });
+      publish(feed);
+      if (feed?.gap && signal) {
+        if (submit && !feed.generating && !attempted.current.has(feed.gap.artistId)) setStartedKey(key);
+        void followEmptyFeed(feed, signal, publish, attempted.current, submit);
+      }
+    });
+  }, [key, getSpotifyToken, submit]);
 
   // Effects run after paint. Suppress old cards, source links and errors
   // synchronously while a different recording is being resolved.
@@ -44,6 +71,8 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
       error: feed === null ? "Stories unavailable" : null,
       listenCount: 1, fromCache: true, artistSummary: null, waveLoading: false,
       generating: !!feed?.generating,
+      status: key ? storyStatus(feed) || (feed?.gap && !enabled ? "Automatic research is off" : "") : "",
+      researching: !!key && (feed === undefined || feed?.research === "starting" || !!feed?.generating && !items.length),
     };
-  }, [feed, key, trackId]);
+  }, [feed, key, trackId, enabled]);
 }

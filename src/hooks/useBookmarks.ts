@@ -7,12 +7,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { useSpotifyToken } from "./useSpotifyToken";
 import { useAppleMusicToken } from "./useAppleMusicToken";
 import { readAppleStorefront } from "@/lib/appleStorefront";
+import { getPrivyAuth, usePrivyAuth } from "@/lib/native/privyStore";
 
 // Single source of truth for bookmark data shape returned by the
 // bookmark-nugget edge function. Mirrors the DB schema.
 export interface Bookmark {
   id: string;
-  service: "spotify" | "apple";
+  service: "spotify" | "apple" | "musicnerd";
   track_id: string;
   artist: string;
   title: string;
@@ -52,6 +53,13 @@ async function resolveServiceAuth(
   hasSpotifyToken: boolean,
   hasAppleToken: boolean,
 ): Promise<Record<string, string> | null> {
+  // MusicNerd login (Privy, iOS shell) is the durable identity: it carries
+  // across MusicNerd apps, so prefer it when present.
+  const privy = getPrivyAuth();
+  if (privy.authenticated) {
+    const privyToken = await privy.getAccessToken();
+    if (privyToken) return { privyToken };
+  }
   if (hasSpotifyToken) {
     const spotifyToken = await getSpotifyToken();
     if (spotifyToken) return { spotifyToken };
@@ -80,7 +88,8 @@ export function useBookmarks() {
   const { hasMusicToken: hasAppleToken } = useAppleMusicToken();
   const qc = useQueryClient();
 
-  const isSignedIn = hasSpotifyToken || hasAppleToken;
+  const { authenticated: hasMusicNerdLogin } = usePrivyAuth();
+  const isSignedIn = hasMusicNerdLogin || hasSpotifyToken || hasAppleToken;
 
   const listQuery = useQuery<Bookmark[]>({
     queryKey: QUERY_KEY,

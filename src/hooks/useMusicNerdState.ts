@@ -1,8 +1,11 @@
+import { isNativeApp } from "@/lib/native/spotifyRemote";
+import { STAGING_STORIES } from "@/lib/stories/reader";
 import { useState, useCallback, useEffect } from "react";
 import type { UserProfile } from "@/mock/types";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 
+const reviewProfile: UserProfile = { streamingService: "Apple Music", calculatedTier: "curious" };
 const PROFILE_KEY = "musicnerd_profile";
 const PROFILE_UPDATED_EVENT = "musicnerd-profile-updated";
 
@@ -273,6 +276,7 @@ export function useUserProfile() {
     clearStoredProfile();
   }, []);
 
+  if (STAGING_STORIES && isNativeApp()) return { profile: reviewProfile, loading: false, saveProfile, clearProfile };
   return { profile, loading, saveProfile, clearProfile };
 }
 

@@ -1,3 +1,4 @@
+import AnimatedDots from "@/components/AnimatedDots";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import MusicNerdLogo from "@/components/MusicNerdLogo";
@@ -6,7 +7,6 @@ import { PREGEN_INVOKE_TIMEOUT_MS } from "@/lib/preGenCachePrefill";
 type AnimPhase = "hidden" | "pill" | "morphFly" | "pulsating" | "ready" | "failed";
 
 interface Props {
-  storiesStatus?: string;
   aiLoading: boolean;
   /** Wave-2 research, which continues after the first nuggets land and
    *  `aiLoading` has gone false. Keeps the logo pulsing so the user knows
@@ -21,16 +21,6 @@ interface Props {
   focusZone: string;
   topFocusIndex: number;
   onCompanionClick: () => void;
-}
-
-/** Animated dots for "researching..." text */
-function AnimatedDots() {
-  const [dotCount, setDotCount] = useState(0);
-  useEffect(() => {
-    const interval = setInterval(() => setDotCount((c) => (c + 1) % 4), 500);
-    return () => clearInterval(interval);
-  }, []);
-  return <span className="inline-block w-4 text-left">{".".repeat(dotCount)}</span>;
 }
 
 /** Settle delay before pill appears (ms) */
@@ -85,18 +75,7 @@ function setPhaseCached(key: string, value: AnimPhase) {
   }
 }
 
-export default function MusicNerdLoadingOrchestrator(props: Props) {
-  if (props.storiesStatus === undefined) return <ResearchProgress {...props} />;
-  if (!props.storiesStatus) return null;
-  return (
-    <div role="status" className="flex items-center gap-2.5 rounded-full border border-white/10 bg-black/60 px-4 py-2.5">
-      <MusicNerdLogo size={18} glow={false} />
-      <span className="whitespace-nowrap text-sm font-medium text-foreground/70">{props.storiesStatus}</span>
-    </div>
-  );
-}
-
-function ResearchProgress({
+export default function MusicNerdLoadingOrchestrator({
   aiLoading,
   waveLoading = false,
   aiError,

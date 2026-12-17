@@ -11,6 +11,7 @@ import {
   parseSpotifyAlbum,
   parseAppleAlbum,
 } from "@/lib/routeParsing";
+import { buildListenRoute } from "@/lib/listenRoute";
 import { withAppleStorefront } from "@/lib/appleStorefront";
 
 type Service = "spotify" | "apple";
@@ -228,6 +229,14 @@ function CatalogAlbumInner({
     return z;
   }, [artistCatalogId, tracks.length]);
 
+  const playTrack = useCallback((track: SpotifyTrack) => {
+    navigate(buildListenRoute({
+      artist: track.artist, title: track.title, uri: track.uri,
+      album: track.album || album.name, art: track.imageUrl || album.imageUrl,
+      streamingService: service === "apple" ? "Apple Music" : "Spotify",
+    }));
+  }, [navigate, album.name, album.imageUrl, service]);
+
   // The artist link preserves the current service so the user stays in
   // their catalog when drilling up from album → artist.
   const artistHref = useMemo(() => {
@@ -293,8 +302,7 @@ function CatalogAlbumInner({
         } else if (zone === "tracks") {
           const t = tracks[colIndex];
           if (t?.uri) {
-            const href = `/listen/real::${encodeURIComponent(t.artist)}::${encodeURIComponent(t.title)}::${encodeURIComponent(t.album)}::${encodeURIComponent(t.uri)}`;
-            navigate(href);
+            playTrack(t);
           }
         }
       } else if (e.key === "Escape" || e.key === "Backspace") {
@@ -305,7 +313,7 @@ function CatalogAlbumInner({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [zone, colIndex, zoneOrder, clampCol, navigate, tracks, artistHref]);
+  }, [zone, colIndex, zoneOrder, clampCol, navigate, tracks, artistHref, playTrack]);
 
   const formatDuration = (ms: number) => {
     const s = Math.floor(ms / 1000);
@@ -328,7 +336,7 @@ function CatalogAlbumInner({
 
         <button
           onClick={() => navigate(-1)}
-          className={`relative z-10 m-8 flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
+          className={`relative z-10 m-8 mt-[calc(env(safe-area-inset-top,0px)+2rem)] flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
             zone === "back" ? "tv-focus-glow scale-110" : ""
           }`}
         >
@@ -380,8 +388,7 @@ function CatalogAlbumInner({
               ref={(el) => { trackRefs.current[i] = el; }}
               onClick={() => {
                 if (!t.uri) return;
-                const href = `/listen/real::${encodeURIComponent(t.artist)}::${encodeURIComponent(t.title)}::${encodeURIComponent(t.album)}::${encodeURIComponent(t.uri)}`;
-                navigate(href);
+                playTrack(t);
               }}
               className={`flex w-full items-center gap-4 rounded-xl p-3 transition-all text-left ${
                 zone === "tracks" && colIndex === i
@@ -507,7 +514,7 @@ function MockAlbumInner({
 
         <button
           onClick={() => navigate(-1)}
-          className={`relative z-10 m-8 flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
+          className={`relative z-10 m-8 mt-[calc(env(safe-area-inset-top,0px)+2rem)] flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
             zone === "back" ? "tv-focus-glow scale-110" : ""
           }`}
         >

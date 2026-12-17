@@ -11,7 +11,7 @@ Sign in, open **Browse**, and scroll to **Demo Tracks**. Each selection uses rea
 | Dutchyyy • No Time to Be Sad | Two artist stories with vault citations | 1441031896 | 4j5qfBJ1qhXh5bXSoNmjs8 | QZES61847820 |
 | Fleetwood Mac • Dreams | One song story | 594061856 | 5TDZyWDfbQFQJabbPwImVY | USWB10400046 |
 | Fleetwood Mac • Go Your Own Way | One song story | 594061859 | 07GvNcU1WdyZJq3XxP0kZa | USWB10400050 |
-| Turnover • Dizzy On the Comedown | No stories yet | 1493927292 | 3vkj94FiLgUz3ysZcmIXPx | QMCE71300249 |
+| Turnover • Dizzy On the Comedown | Empty editorial feed at first check | 1493927292 | 3vkj94FiLgUz3ysZcmIXPx | QMCE71300249 |
 
 On mobile, swipe up to read, use the heart to save the ID for the session and use **Tell me more** to visit the original citation. Change songs while a request is in flight. The previous artist's text and links should disappear immediately. Return from a hidden tab to recheck publication. The API can change independently of the TV build.
 
@@ -22,8 +22,49 @@ On mobile, swipe up to read, use the heart to save the ID for the session and us
 3. Request `GET /api/artist/{uuid}/stories?track=Dreams&album=Rumours` for playback. Artist surfaces omit both parameters. Use the default grouped response and check its artist UUID. Only send public lookup data, without listener credentials.
 4. Use the first group with readable, cited cards in song, album, artist, then discovery order. Keep support actions separate from editorial cards. Missing identity or content yields an empty state. A failed Stories request has its own error state. There was no populated album example in the initial staging check, so test that fallback with the reader tests.
 
+## First play on staging
+
+The #157 staging build only reads the public feed. The follow-up uses the existing Stories API for both reading and generation. Production remains on hold. The earlier proposed budget worker and database migration are independent of this flow.
+
+1. Resolve an exact provider credit and read the grouped feed. Wait for positive playback progress on that same URI before submitting. Browsing, failed reads, unverified credits, malformed data and existing editorial cards never start research. A support button alone is an empty editorial feed.
+2. Send only the verified Music Nerd artist UUID to TV’s `artist-coverage` function. It checks the listener session with Supabase Auth. It repeats a public artist read to catch a job or story that arrived in the meantime.
+3. On a confirmed gap, the function calls `POST /api/artist/{id}/stories` on the staging API with its server key and no body. This asks for artist stories. An accepted job returns HTTP 202 with a job ID and `alreadyRunning`. Never forward the listener session to Music Nerd, put the key in a browser or accept a caller-supplied URL.
+4. For a newly queued job, TV starts the API’s existing worker in the background. Staging does not receive the production schedule. Each of at most two `POST /api/research/advance` requests specifies only the verified `artistId` and `kinds: ["stories_generate"]`. The API scopes claims by artist and kind, not job ID. Check the returned job ID after the first call. Stop if the lease belongs to someone else, the job completed, paused or failed, or a response is missing or unexpected. Never issue a general queue request or send a credential to the worker.
+5. Join work that is in progress, including work started by Web or another player. Keep the song and album on the original grouped GET. Read every five seconds for the first minute, then every ten seconds for at most 18 more reads. Stop on a published result, completed job, error, hidden page or track change. If the submission reply was lost, make a read to recover the result. Never blindly repeat the POST.
+6. Display progress below the cover only after a confirmed request or active feed. Pausing does not cancel a submission. Display only saved editorial content. A completed job can still return zero stories because the existing API checks citations and requires a photo. A signed-out client can follow an existing job but cannot start one.
+
+### Trial controls
+
+- Deploy the TV function separately. It needs the normal TV authentication settings, a dedicated Music Nerd staging key in `STORIES_STAGING_API_KEY` and a comma-separated list of eligible artist UUIDs in `STORIES_STAGING_ARTISTS`. Leave the artist list absent to disable new requests. Use a separate, revocable, non-admin account for the key. The function fixes the upstream URL to staging.
+- Enable `VITE_AUTO_ARTIST_STORIES=true` for a staging trial build only. The default client is read-only. Both deployment settings and a matching staging host are required. The TV production build keeps its existing behavior.
+- The player attempts research once per artist while mounted. The server's existing job queue deduplicates concurrent requests. These controls do not enforce a dollar budget. After a one-artist test, clear the allowed list. Confirm the final grouped read, including when zero drafts passed the source check. Do not repeat Generate to force a result.
+- Run `npm test` and `deno test --no-lock supabase/functions/artist-coverage` for simulated transports. Before release, confirm a real empty artist, a saved card, a competing request, a failed read and the same ID and citation across Web and playback. Production needs production routing, separate credentials, a production-built candidate and explicit approval.
+
 ## Scope
 
-The review path bypasses nugget generation, old story caches, the companion generator, listening-history writes for nuggets and Vercel Analytics. Authentication and music playback retain their existing provider flows. It does not trigger research, create stories, sync bookmarks, generate follow-ups or publish QR pages. Provider lookups, account access and regional catalog availability can still limit playback.
+The review path bypasses nugget generation, old story caches, the companion generator, listening-history writes for nuggets and Vercel Analytics. Authentication and music playback retain their existing provider flows. The default build cannot start research, create stories, sync bookmarks, generate follow-ups or publish QR pages. Provider lookups, account access and regional catalog availability can still limit playback.
 
-A general rollout needs persistent provider-to-artist and recording/release links, broader published coverage and shared story IDs for saves and follow-ups. Keep the reader independent of that work. No backend deployment or migration accompanies this change.
+A general rollout needs persistent provider-to-artist and recording/release links, broader published coverage and shared story IDs for saves and follow-ups. Keep the reader independent of that work. A TV frontend release does not deploy the TV function. This change uses the existing Music Nerd API and schema.
+
+## MusicNerd TV 1.0, TestFlight build 3
+
+Use Node 24 and the existing public TV client settings. Run `npm ci` and
+`npm run ios:stories` before archiving the App scheme for the existing
+TestFlight app. This command builds Vite in staging mode and runs Capacitor
+sync with an isolated local origin. A normal web build uses different
+settings. Check the archive for the expected index, bundles, Apple Music
+and Spotify plug-ins, and the staging host before uploading.
+
+The Stories build opens Apple Music directly. Search the catalog for a song
+or artist, open an album and play a track. After MusicKit permission, Home
+shows the current song and any recent or recommended music returned by
+Apple, alongside the four examples. No account login is needed for review.
+The mini player does not fetch listening history. An unfamiliar track
+can play even when we cannot safely match its artist. Skipping from an
+ordinary recording uses the normal related-song picker. Only the four
+examples cycle between themselves.
+
+Use the separate production build and approval process for a public web
+release. The Apple review build and staging site default to reading existing
+stories. A limited live trial requires the explicit settings above. A
+TestFlight upload does not activate a research job or deploy server code.

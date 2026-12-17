@@ -1,3 +1,5 @@
+import NativeMiniPlayer from "@/components/native/NativeMiniPlayer";
+import { isNativeApp } from "@/lib/native/spotifyRemote";
 import { useEffect, useCallback } from "react";
 import RemoteImage from "@/components/RemoteImage";
 import { useNavigate, useLocation } from "react-router-dom";
@@ -108,6 +110,9 @@ export default function NowPlayingBar() {
 
   const npbFocusClass = (index: number) =>
     nowPlayingFocused && nowPlayingFocusIndex === index ? "tv-focus-glow scale-110" : "";
+
+  // Native app: one floating glass player everywhere, driven by Spotify.
+  if (isNativeApp()) return <NativeMiniPlayer />;
 
   return (
     <AnimatePresence>

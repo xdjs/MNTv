@@ -1,5 +1,6 @@
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { nuggetCacheKey } from "../../supabase/functions/_shared/nuggetCacheKey";
+import { dropRepeatedNuggets } from "@/lib/dropRepeatedNuggets";
 import { artistUpdatesCacheKey } from "../../supabase/functions/_shared/artistUpdatesCacheKey";
 import { preparePreGenCacheEntry } from "@/lib/preGenCachePrefill";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
@@ -520,6 +521,7 @@ export function useAINuggets(
             kind: n.kind,
             listenFor: n.listenFor || false,
             sourceId,
+            mentionedArtists: n.mentionedArtists,
           } as Nugget;
         });
 
@@ -1388,6 +1390,6 @@ export function useAINuggets(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- nuggets/sources read at trigger time, not subscribed
   }, [currentTime, nuggets.length, loading, durationSec, isPlaying, trackId, artist, title, album, tier, fromCache, regenerateKey, listenCount, setNuggetCache]);
 
-  const supportedNuggets = useMemo(() => nuggets.filter(n => isShowableNugget(n, sources.get(n.sourceId))), [nuggets, sources]);
+  const supportedNuggets = useMemo(() => dropRepeatedNuggets(nuggets.filter(n => isShowableNugget(n, sources.get(n.sourceId)))), [nuggets, sources]);
   return { nuggets: supportedNuggets, sources, loading, error, listenCount, artistSummary, fromCache, waveLoading };
 }

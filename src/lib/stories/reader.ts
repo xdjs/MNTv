@@ -48,7 +48,15 @@ const card = z.object({
 });
 
 export type PublishedStory = z.output<typeof card>;
-export type StoryFeed = { stories: PublishedStory[]; generating: boolean };
+export type StoryFeed = {
+  stories: PublishedStory[];
+  generating: boolean;
+  research?: "starting" | "failed" | "finished" | "disabled";
+  limited?: boolean;
+  delayed?: boolean;
+  unmatched?: boolean;
+  gap?: { artistId: string; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
+};
 const empty: StoryFeed = { stories: [], generating: false };
 
 async function get(path: string, signal: AbortSignal): Promise<unknown> {
@@ -93,6 +101,10 @@ export async function readStories(request: StoryRequest, signal: AbortSignal): P
     if (value && value.length <= 200 && !value.includes("\0")) query.set(key, value);
   }
   const path = "/api/artist/" + artistId + "/stories" + (query.toString() ? "?" + query : "");
+  return readPage(path, artistId, query, signal);
+}
+
+async function readPage(path: string, artistId: string, query: URLSearchParams, signal: AbortSignal): Promise<StoryFeed> {
   const data = result.parse(await get(path, signal));
   if (data.artistId !== artistId) throw new Error("Unexpected Stories artist");
   // The default response keeps support outside the editorial lists. Never
@@ -109,7 +121,14 @@ export async function readStories(request: StoryRequest, signal: AbortSignal): P
     }
     if (stories.length) return { stories, generating: data.generating };
   }
-  return { stories: [], generating: data.generating };
+  // Rejected content is not proof that an artist needs paid research.
+  // Never attach the follow-up to browsing or a malformed response.
+  const gap = query.has("track") && Object.values(data.stories).every(rows =>
+    rows.every(row => row !== null && typeof row === "object" && "kind" in row && row.kind === "support"));
+  return {
+    stories: [], generating: data.generating,
+    gap: gap ? { artistId, refresh: next => readPage(path, artistId, query, next) } : undefined,
+  };
 }
 
 export function storySource(story: PublishedStory) {

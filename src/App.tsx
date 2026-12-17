@@ -3,7 +3,7 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { AnimatePresence } from "framer-motion";
 import Companion from "./pages/Companion";
 import CompanionShortRedirect from "./pages/CompanionShortRedirect";
@@ -16,6 +16,17 @@ const ArtistProfile = lazy(() => import("./pages/ArtistProfile"));
 const AlbumDetail = lazy(() => import("./pages/AlbumDetail"));
 const Listen = lazy(() => import("./pages/Listen"));
 const Profile = lazy(() => import("./pages/Profile"));
+// PROTOTYPE: iOS shell landing page (Spotify via App Remote)
+const NativeHome = lazy(() => import("./pages/NativeHome"));
+import { isNativeApp } from "./lib/native/spotifyRemote";
+const NATIVE = isNativeApp();
+// PROTOTYPE: MusicNerd (Privy) login exists only in the iOS shell, loaded as
+// its own chunk so the web bundle doesn't carry the Privy SDK.
+const MusicNerdPrivyProvider = lazy(() =>
+  import("@/lib/native/privyAuth").then((m) => ({ default: m.MusicNerdPrivyProvider })),
+);
+const NativeLogin = ({ children }: { children: ReactNode }) =>
+  NATIVE ? <Suspense fallback={null}><MusicNerdPrivyProvider>{children}</MusicNerdPrivyProvider></Suspense> : <>{children}</>;
 // Eager-loaded: avoids Suspense flash on the OAuth → tier-picker handoff.
 import PreparingExperience from "./pages/PreparingExperience";
 import { AuthProvider } from "./contexts/AuthContext";
@@ -57,12 +68,12 @@ function AnimatedRoutes() {
         <AnimatePresence mode="wait">
           <Routes location={location} key={routeKey}>
             {/* Public */}
-            <Route path="/" element={<RootRoute />} />
-            <Route path="/connect" element={<Connect />} />
+            <Route path="/" element={NATIVE ? <NativeHome /> : <RootRoute />} />
+            <Route path="/connect" element={NATIVE ? <NativeHome /> : <Connect />} />
             <Route path="/preparing" element={<ProtectedRoute><PreparingExperience /></ProtectedRoute>} />
 
             {/* Protected — requires a Supabase session */}
-            <Route path="/browse" element={<ProtectedRoute><Browse /></ProtectedRoute>} />
+            <Route path="/browse" element={NATIVE ? <NativeHome /> : <ProtectedRoute><Browse /></ProtectedRoute>} />
             <Route path="/artist/:artistId" element={<ProtectedRoute><ArtistProfile /></ProtectedRoute>} />
             <Route path="/album/:albumId" element={<ProtectedRoute><AlbumDetail /></ProtectedRoute>} />
             <Route path="/listen/*" element={<ProtectedRoute><Listen /></ProtectedRoute>} />
@@ -81,6 +92,7 @@ function AnimatedRoutes() {
 }
 
 const App = () => (
+  <NativeLogin>
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <Toaster />
@@ -120,6 +132,7 @@ const App = () => (
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>
+  </NativeLogin>
 );
 
 export default App;

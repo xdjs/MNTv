@@ -1,0 +1,9 @@
+{
+  "name": "capacitor-spotify-remote",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Prototype: Spotify iOS App Remote bridge for the MNTV Capacitor shell",
+  "capacitor": {
+    "ios": { "src": "ios" }
+  }
+}

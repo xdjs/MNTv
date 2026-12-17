@@ -27,6 +27,8 @@ interface SeedNuggetData {
     quoteSnippet?: string;
     locator?: string;
   };
+  /** Artists named in the copy, linked to their artist pages. */
+  mentionedArtists?: string[];
 }
 
 interface SeedListenFile {
@@ -140,6 +142,27 @@ export function isSeedTrack(artist: string, title: string): boolean {
  * Returns seed listen nuggets for a demo track, or `null` for non-demo tracks.
  * Listen count is clamped to 1–3 (4+ reuses listen3 data).
  */
+/** Other artists the demo nuggets name: collaborators, label mates and
+ *  recommendations. Hand-curated, because these seeds predate the
+ *  server-side mentionedArtists field that live nuggets carry. */
+const SEED_MENTIONED_ARTISTS: Record<string, string[]> = {
+  billie: ["Finneas", "Lil Nas X", "Billy Ray Cyrus", "AURORA", "Melanie Martinez", "Olivia Rodrigo", "Ariana Grande"],
+  daftpunk: ["Nile Rodgers", "Chic", "Alan Braxe", "Fred Falke", "Stardust", "Modjo", "Justice", "Neil Landstrumm", "The Beach Boys", "Beach Boys"],
+  jameecornelia: ["Namir Blade", "Pink Siifu", "Nappy Nina", "Yani Mo", "Fatboi Sharif", "H31R"],
+  kendrick: ["ScHoolboy Q", "Mike WiLL Made-It", "Kanye West", "Anna Wise", "JID", "Isaiah Rashad", "Tyler, The Creator", "Black Hippy"],
+  peterango: ["Anderson .Paak", "Anderson Paak", "FKJ", "Kilo Kish", "Foushee", "KAYTRANADA", "Louis Futon", "Samiyam", "ASAP Ferg", "A$AP Ferg", "Dom Kennedy", "SG Lewis", "Hudson Mohawke"],
+  radiohead: ["Thom Yorke", "Jonny Greenwood", "Steve Reich", "Talk Talk", "DJ Shadow", "Jeff Buckley", "Nirvana", "Mark Hollis", "Nigel Godrich", "Ultraísta", "Genesis", "Queen"],
+};
+
+function withMentions(slug: string, nuggets: SeedNuggetData[]): SeedNuggetData[] {
+  const names = SEED_MENTIONED_ARTISTS[slug] ?? [];
+  return nuggets.map((n) => {
+    const copy = `${n.headline} ${n.text}`.toLowerCase();
+    const found = names.filter((name) => copy.includes(name.toLowerCase()));
+    return found.length ? { ...n, mentionedArtists: found } : n;
+  });
+}
+
 export async function getSeedListenNuggets(
   artist: string,
   title: string,
@@ -155,7 +178,7 @@ export async function getSeedListenNuggets(
   // Hand-curated demo seeds are exempt from the per-claim citation check:
   // they carry source links but predate verified excerpts. useAINuggets
   // marks their sources `curated` so the display filter lets them through.
-  return data?.nuggets?.length ? data.nuggets : null;
+  return data?.nuggets?.length ? withMentions(slug, data.nuggets) : null;
 }
 
 /**

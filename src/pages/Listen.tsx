@@ -1,3 +1,4 @@
+import StoryResearchStatus from "@/components/StoryResearchStatus";
 import { resolveCompanionShortId } from "@/lib/resolveCompanionShortId";
 import { useCompanionUpload } from "@/hooks/useCompanionUpload";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
@@ -21,8 +22,10 @@ import PlaybackBar from "@/components/PlaybackBar";
 import { useIsMobile } from "@/hooks/use-mobile";
 const ImmersiveNuggetView = lazy(() => import("@/components/immersive/ImmersiveNuggetView"));
 import ErrorBoundary from "@/components/ErrorBoundary";
+import { isPlayingRecording } from "@/lib/stories/isPlayingRecording";
 import { usePlaybackStories } from "@/hooks/usePlaybackStories";
 import { isSafeUrl } from "@/lib/urlSafety";
+import { stagingTracks } from "@/lib/stories/stagingCatalog";
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { listenMetadata } from "@/lib/stories/listenMetadata";
 import { useAINuggets } from "@/hooks/useAINuggets";
@@ -35,6 +38,8 @@ import { isNuggetOnScreen } from "@/lib/nuggetVisibility";
 import { pickNextTrack, type SpotifyTrackResult } from "@/lib/skipCascade";
 import { useTierAccent } from "@/hooks/useTierAccent";
 import PageTransition from "@/components/PageTransition";
+import { isNativeApp, SpotifyRemote } from "@/lib/native/spotifyRemote";
+import spotifyLogo from "@/assets/spotify-logo.png";
 import type { Nugget, Source, AnimationStyle } from "@/mock/types";
 
 const HIDE_DELAY = 3000;
@@ -137,7 +142,9 @@ export default function Listen() {
   }, [realTrackMeta, trackId, urlArt, profile?.trackImages, profile?.likedTracks, profile?.artistImages, routeCredits]);
 
   // ── Playback source resolution ───────────────────────────────────────
-  const { hasSpotifyToken, getValidToken } = useSpotifyToken();
+  const { hasSpotifyToken: hasWebSpotifyToken, getValidToken } = useSpotifyToken();
+  // PROTOTYPE: the iOS shell plays through the Spotify app, no web token needed.
+  const hasSpotifyToken = hasWebSpotifyToken || isNativeApp();
   const [trackUri, setTrackUri] = useState<string | null>(null);
   const isAppleMusicUser = profile?.streamingService === "Apple Music";
 
@@ -309,6 +316,14 @@ export default function Listen() {
 
   const navigateToRelated = useCallback(async () => {
     if (!track) return;
+    if (STAGING_STORIES && isNativeApp()) {
+      const songs = stagingTracks(true);
+      const current = songs.findIndex(t => t.uri === trackUri);
+      if (current >= 0) {
+        navigate(songs[(current + 1) % songs.length].href);
+        return;
+      }
+    }
     isNavigatingRef.current = true;
     setSkipLoading(true);
 
@@ -525,7 +540,7 @@ export default function Listen() {
     if (lastLoadedTrackRef.current === trackUri) return;
     lastLoadedTrackRef.current = trackUri;
 
-    // If the SDK is already playing this track (external skip on Spotify),
+    // If Apple Music or Spotify already has this track loaded,
     // just sync state — don't pause and restart playback.
     if (spotifyStateTrack?.spotifyUri === trackUri) {
       player.syncExternalTrack(trackUri);
@@ -571,7 +586,11 @@ export default function Listen() {
       id: activeCredit.artistUri.replace(/^spotify:artist:/, ""), name: activeCredit.artist,
       title: activeCredit.title, album: activeCredit.album,
     } : undefined,
-  } : null, getValidToken);
+  } : null, getValidToken, isPlayingRecording(
+    uri, activeCredit?.spotifyUri,
+    isExternalListenMode ? !!externalPlayback?.isPlaying : isPlaying,
+    isExternalListenMode ? (externalPlayback?.progressMs ?? 0) / 1000 : currentTime,
+  ));
   const legacy = useAINuggets(
     trackId,
     track?.artist || "",
@@ -1256,7 +1275,7 @@ export default function Listen() {
         if (isSafeUrl(source.url)) window.open(source.url, "_blank", "noopener,noreferrer");
         return;
       }
-      if (source.type === "youtube") {
+      if (source.type === "youtube" && !isNativeApp()) {
         pauseForOverlay();
         setMediaOverlay(source);
       } else {
@@ -1323,16 +1342,25 @@ export default function Listen() {
     );
   }
 
-  const status = STAGING_STORIES ? (
-    aiLoading ? "Loading stories" : aiError ? "Stories unavailable" :
-      aiNuggets.length ? "" : published.generating ? "Stories in progress" : "No stories yet"
-  ) : undefined;
+  const status = STAGING_STORIES ? published.status : undefined;
   const effectiveDuration = realDuration > 0 ? realDuration : track.durationSec;
   const progress = (currentTime / effectiveDuration) * 100;
 
   return (
     <PageTransition>
       <div className="relative flex h-screen flex-col overflow-hidden">
+        {/* PROTOTYPE: Spotify attribution + link back (Developer Policy II.4) */}
+        {isNativeApp() && trackUri?.startsWith("spotify:track:") && (
+          <button
+            type="button"
+            onClick={() => SpotifyRemote.openInSpotify({ uri: trackUri }).catch(() => {})}
+            className="absolute right-4 z-50 flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-white backdrop-blur"
+            style={{ top: "max(env(safe-area-inset-top), 12px)" }}
+          >
+            <img src={spotifyLogo} alt="Spotify" className="h-4 w-4" />
+            OPEN SPOTIFY
+          </button>
+        )}
         {/* Background: ambient color wash */}
         <div className="absolute inset-0">
           <img
@@ -1374,24 +1402,25 @@ export default function Listen() {
             </motion.p>
           )}
           <div className="flex flex-col items-center gap-1.5">
-            <MusicNerdLoadingOrchestrator
-              storiesStatus={status}
-              aiLoading={aiLoading}
-              waveLoading={waveLoading}
-              aiError={aiError}
-              hasNuggets={nuggetOnScreen}
-              shortId={companionReady ? shortId : null}
-              trackId={trackId}
-              tier={tier}
-              listenCount={listenCount}
-              focusZone={focusZone}
-              topFocusIndex={topFocusIndex}
-              onCompanionClick={() => {
-                if (companionReady && shortId) {
-                  window.open(`${window.location.origin}/c/${shortId}?tier=${tier}&listen=${listenCount}`, "_blank");
-                }
-              }}
-            />
+            {!STAGING_STORIES && (
+              <MusicNerdLoadingOrchestrator
+                aiLoading={aiLoading}
+                waveLoading={waveLoading}
+                aiError={aiError}
+                hasNuggets={nuggetOnScreen}
+                shortId={companionReady ? shortId : null}
+                trackId={trackId}
+                tier={tier}
+                listenCount={listenCount}
+                focusZone={focusZone}
+                topFocusIndex={topFocusIndex}
+                onCompanionClick={() => {
+                  if (companionReady && shortId) {
+                    window.open(`${window.location.origin}/c/${shortId}?tier=${tier}&listen=${listenCount}`, "_blank");
+                  }
+                }}
+              />
+            )}
             {!STAGING_STORIES && !isMobile && (
               <button
                 onClick={() => setDevOpen((o) => !o)}
@@ -1473,7 +1502,7 @@ export default function Listen() {
             (min(70vw, 70vh)) so it stays square regardless of orientation
             and never gets cropped against the playback bar. */}
         <motion.div
-          className="absolute inset-0 z-[5] flex items-center justify-center pointer-events-none"
+          className="absolute inset-0 z-[5] flex flex-col items-center justify-center gap-5 pointer-events-none"
           animate={{ opacity: barVisible ? 0.9 : 1, scale: barVisible ? 0.96 : 1 }}
           transition={{ duration: 0.7, ease: [0.4, 0, 0.2, 1] }}
         >
@@ -1484,11 +1513,14 @@ export default function Listen() {
             loading="eager"
             decoding="async"
             className="rounded-2xl object-cover shadow-2xl shadow-black/50"
-            style={{ width: "min(70vw, 70vh)", height: "min(70vw, 70vh)" }}
+            style={status && !isMobile
+              ? { width: "min(70vw, 60vh)", height: "min(70vw, 60vh)" }
+              : { width: "min(70vw, 70vh)", height: "min(70vw, 70vh)" }}
             initial={{ opacity: 0, scale: 0.9 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
           />
+          {!isMobile && <StoryResearchStatus message={status} busy={published.researching} />}
         </motion.div>
 
         {/* Spacer */}
@@ -1756,8 +1788,11 @@ export default function Listen() {
               onPrev={handlePrev}
               onNext={handleNext}
               spotifyAlbumArt={spotifyStateTrack?.albumArtUrl}
-              researching={aiLoading || waveLoading}
-              isFresh={!aiFromCache}
+              storiesStatus={status}
+              researching={STAGING_STORIES ? published.researching : aiLoading || waveLoading}
+              // PROTOTYPE: in the iOS shell, nuggets are not tied to points in the
+              // song; all unlock on arrival and the pacer shows them by reading time.
+              isFresh={!aiFromCache || isNativeApp()}
             />
           </Suspense>
         )}
@@ -1766,10 +1801,9 @@ export default function Listen() {
 
       {/* Orchestrator for immersive mode — fixed top-right so its anchor
           is visible and the morph-fly animation lands correctly */}
-      {isMobile && track && (
+      {!STAGING_STORIES && isMobile && track && (
         <div className="fixed top-3 right-3 z-[60]" style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}>
           <MusicNerdLoadingOrchestrator
-            storiesStatus={status}
             aiLoading={aiLoading}
             waveLoading={waveLoading}
             aiError={aiError}

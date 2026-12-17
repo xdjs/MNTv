@@ -1,7 +1,7 @@
 /** Keep only the latest eligible response. A hidden page has no authority to replay old copy. */
 export function watchStoryRead<T>(
   read: (signal: AbortSignal) => Promise<T | null>,
-  apply: (value: T | null | undefined) => void,
+  apply: (value: T | null | undefined, signal?: AbortSignal) => void,
   observe = true,
 ) {
   let current: AbortController | undefined;
@@ -20,7 +20,7 @@ export function watchStoryRead<T>(
     const controller = (current = new AbortController());
     const { signal } = controller;
     const deliver = (result: T | null) => {
-      if (!signal.aborted) apply(result);
+      if (!signal.aborted) apply(result, signal);
     };
     const timer = window.setTimeout(() => {
       deliver(null);
