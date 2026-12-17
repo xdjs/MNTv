@@ -5,6 +5,9 @@ import { componentTagger } from "lovable-tagger";
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
+  define: {
+    "import.meta.env.MNTV_BUILD_TARGET": JSON.stringify(process.env.VERCEL_TARGET_ENV || process.env.VERCEL_ENV || "local"),
+  },
   server: {
     host: "::",
     port: 8080,

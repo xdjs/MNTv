@@ -205,10 +205,22 @@ export function useArtistUpdates(
   const apple = profile?.streamingService === "Apple Music";
   const storefront = apple ? readAppleStorefront() : "";
   const artistIds = profile?.artistIds ?? {};
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    if (!STAGING_STORIES) return;
+    const recheck = () => setRefresh(value => value + 1);
+    document.addEventListener("visibilitychange", recheck);
+    window.addEventListener("focus", recheck);
+    return () => {
+      document.removeEventListener("visibilitychange", recheck);
+      window.removeEventListener("focus", recheck);
+    };
+  }, []);
   const topArtistsSig = JSON.stringify(rotatedArtists.map((name) => [name, artistIds[name]]));
 
   useEffect(() => {
-    if (!rotatedArtists.length) {
+    if (!rotatedArtists.length || STAGING_STORIES && document.hidden) {
+      setLoading(false);
       setGroups([]);
       setReadyCount(0);
       return;
@@ -324,7 +336,7 @@ export function useArtistUpdates(
     // as deps wedged the hook (see block comment above `topArtistsSig`).
     // `tier` / `maxArtists` / `maxConcurrent` are primitives — safe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topArtistsSig, tier, maxArtists, maxConcurrent, apple, storefront]);
+  }, [topArtistsSig, tier, maxArtists, maxConcurrent, apple, storefront, refresh]);
 
   const allUpdates = useMemo(
     () => groups.flatMap((g) => g.updates ?? []),

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readArtistUpdates, readStories, storySource, type StoryRequest } from "./reader";
+import { isStoryReview, readArtistUpdates, readStories, storySource, type StoryRequest } from "./reader";
 
 const id = "aaaaaaaa-0000-4000-8000-aaaaaaaaaaaa";
 const spotify = "a".repeat(22);
@@ -26,6 +26,14 @@ function serve(groups: Record<string, unknown[]> = {}, artists: unknown[] = [art
 afterEach(() => vi.unstubAllGlobals());
 
 describe("public Stories reader", () => {
+  it("keeps production and normal development isolated", () => {
+    expect(isStoryReview("staging.mntv.musicnerd.net", "staging", "production")).toBe(true);
+    expect(isStoryReview("mntv-pr.vercel.app", "preview", "production")).toBe(true);
+    expect(isStoryReview("mntv.vercel.app", "production", "production")).toBe(false);
+    expect(isStoryReview("mntv.musicnerd.net", "preview", "staging")).toBe(false);
+    expect(isStoryReview("localhost", "local", "development")).toBe(false);
+    expect(isStoryReview("127.0.0.1", "local", "staging")).toBe(true);
+  });
   it("uses exact read-only IDs, current grouped GET, no auth or redirects, and no support story", async () => {
     const fetch = serve({ artist: [story, story, support] });
     const feed = await readStories(request, signal);

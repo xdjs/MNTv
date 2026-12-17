@@ -1583,8 +1583,8 @@ export default function Listen() {
           </div>
         </div>
 
-        {/* Playback controls */}
-        <PlaybackBar
+        {/* The immersive view has its own accessible controls on mobile. */}
+        {(!STAGING_STORIES || !isMobile) && <PlaybackBar
           isPlaying={isPlaying}
           fadingIn={fadingIn}
           progress={progress}
@@ -1616,7 +1616,7 @@ export default function Listen() {
           onMiniLogoClick={handleMiniLogoClick}
           activeNuggetId={activeNugget?.id ?? null}
           dismissedNuggetIds={new Set(dismissedNuggets.keys())}
-        />
+        />}
 
         {/* QR Code — only shown once companion content is pre-generated */}
         {companionReady && shortId && (

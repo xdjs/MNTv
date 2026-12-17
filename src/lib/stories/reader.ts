@@ -3,11 +3,17 @@ import { isSafeUrl } from "@/lib/urlSafety";
 import { appleArtists } from "./stagingCatalog";
 import type { ArtistUpdate } from "@/hooks/useArtistUpdates";
 
-// The custom Vercel staging environment runs the normal Vite production
-// build. Only its exact hostname (or a local staging build) opts in.
-const host = globalThis.location?.hostname ?? "";
-export const STAGING_STORIES = host === "staging.mntv.musicnerd.net"
-  || (import.meta.env.MODE === "staging" && ["localhost", "127.0.0.1", "[::1]"].includes(host));
+// Vercel preview and custom staging both use Vite's production mode.
+// Production and ordinary local builds retain their current behavior.
+export function isStoryReview(host: string, target: string, mode: string) {
+  if (host === "staging.mntv.musicnerd.net") return true;
+  if (host.endsWith(".vercel.app")) return target === "staging" || target === "preview";
+  return mode === "staging" && ["localhost", "127.0.0.1", "[::1]"].includes(host);
+}
+
+export const STAGING_STORIES = isStoryReview(
+  globalThis.location?.hostname ?? "", import.meta.env.MNTV_BUILD_TARGET, import.meta.env.MODE,
+);
 
 const origin = "https://musicnerd-api-staging.vercel.app";
 
