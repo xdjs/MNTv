@@ -86,7 +86,7 @@ export async function readStories(request: StoryRequest, signal: AbortSignal): P
     const value = request[key]?.trim();
     if (value && value.length <= 200 && !value.includes("\0")) query.set(key, value);
   }
-  const path = "/api/artist/" + artistId + "/stories" + (query.size ? "?" + query : "");
+  const path = "/api/artist/" + artistId + "/stories" + (query.toString() ? "?" + query : "");
   const data = result.parse(await get(path, signal));
   if (data.artistId !== artistId) throw new Error("Unexpected Stories artist");
   // The default response keeps support outside the editorial lists. Never

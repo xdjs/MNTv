@@ -59,11 +59,13 @@ export default function SwipeableNuggetStack({
   }, [activeIndex]);
 
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    if (disabled || phase !== "idle") return;
+    if (disabled || phase !== "idle") { lockedRef.current = "y"; return; }
     startXRef.current = e.touches[0].clientX;
     startYRef.current = e.touches[0].clientY;
     lockedRef.current = null;
-    setIsDragging(true);
+    // No state change here: iOS drops a tap whose touch changes the screen,
+    // so a tap on a button inside the card must not re-render the stack.
+    // Dragging starts once the finger actually moves sideways.
   }, [disabled, phase]);
 
   // handleTouchMove is attached via useEffect with { passive: false }
@@ -80,6 +82,7 @@ export default function SwipeableNuggetStack({
 
     if (lockedRef.current === "x") {
       e.preventDefault(); // prevent page scroll during horizontal swipe
+      setIsDragging(true);
       let clamped = dx;
       if (!canGoRight && dx < 0) clamped = dx * 0.2;
       if (!canGoLeft && dx > 0) clamped = dx * 0.2;
