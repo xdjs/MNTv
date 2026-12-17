@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/release/writeBuildInfo.mjs && vite build",
+    "ios:stories": "vite build --mode staging && MNTV_STORIES_REVIEW=1 cap sync ios",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "preview": "vite preview",
@@ -14,7 +15,10 @@
     "test:release": "node --test scripts/release/*.test.mjs"
   },
   "dependencies": {
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/ios": "^9.1.1",
     "@hookform/resolvers": "^3.10.0",
+    "@privy-io/react-auth": "^3.52.2",
     "@radix-ui/react-accordion": "^1.2.11",
     "@radix-ui/react-alert-dialog": "^1.1.14",
     "@radix-ui/react-aspect-ratio": "^1.1.7",
@@ -45,6 +49,7 @@
     "@supabase/supabase-js": "^2.95.3",
     "@tanstack/react-query": "^5.83.0",
     "@vercel/analytics": "^2.0.1",
+    "capacitor-spotify-remote": "file:native/capacitor-spotify-remote",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
@@ -70,6 +75,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.1.1",
     "@eslint/js": "^9.32.0",
     "@tailwindcss/typography": "^0.5.16",
     "@testing-library/jest-dom": "^6.6.0",

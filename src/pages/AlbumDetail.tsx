@@ -328,7 +328,7 @@ function CatalogAlbumInner({
 
         <button
           onClick={() => navigate(-1)}
-          className={`relative z-10 m-8 flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
+          className={`relative z-10 m-8 mt-[calc(env(safe-area-inset-top,0px)+2rem)] flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
             zone === "back" ? "tv-focus-glow scale-110" : ""
           }`}
         >
@@ -507,7 +507,7 @@ function MockAlbumInner({
 
         <button
           onClick={() => navigate(-1)}
-          className={`relative z-10 m-8 flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
+          className={`relative z-10 m-8 mt-[calc(env(safe-area-inset-top,0px)+2rem)] flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
             zone === "back" ? "tv-focus-glow scale-110" : ""
           }`}
         >

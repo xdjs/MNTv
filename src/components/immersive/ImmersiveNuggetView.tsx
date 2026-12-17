@@ -1,3 +1,4 @@
+import StoryResearchStatus from "@/components/StoryResearchStatus";
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { ensureSupabaseSession } from "@/lib/ensureSupabaseSession";
 import { hasFactEvidence } from "../../../supabase/functions/_shared/hasFactEvidence";
@@ -10,13 +11,16 @@ import type { Nugget, Source } from "@/mock/types";
 import MusicNerdLogo from "@/components/MusicNerdLogo";
 import TypewriterText from "./TypewriterText";
 import SwipeableNuggetStack from "./SwipeableNuggetStack";
-import MiniPlayer from "./MiniPlayer";
+import WebMiniPlayer from "./MiniPlayer";
+import FloatingPlayer from "@/components/native/FloatingPlayer";
 import { useNuggetPacer } from "./useNuggetPacer";
 import { nuggetHoldMs } from "@/lib/nuggetPacing";
 import { useBookmarks } from "@/hooks/useBookmarks";
 import { isSafeUrl } from "@/lib/urlSafety";
 import { RecommendedArtistButton, RecommendedTrackButton } from "./RecommendedButtons";
 import ArtistMentionText from "./ArtistMentionText";
+import { isNativeApp } from "@/lib/native/spotifyRemote";
+import { extractDominantHsl } from "@/hooks/useAccentColor";
 
 interface ImmersiveNuggetViewProps {
   nuggets: Nugget[];
@@ -36,6 +40,7 @@ interface ImmersiveNuggetViewProps {
    *  glow so "we're still digging" is legible without looking at the
    *  logo — the whole frame breathes instead of one small element. */
   researching?: boolean;
+  storiesStatus?: string;
 }
 
 // Module-level so it persists across unmount/remount cycles (e.g. navigating
@@ -134,7 +139,9 @@ export default function ImmersiveNuggetView({
   spotifyAlbumArt,
   isFresh = false,
   researching = false,
+  storiesStatus,
 }: ImmersiveNuggetViewProps) {
+  const MiniPlayer = isNativeApp() ? FloatingPlayer : WebMiniPlayer;
   const { isPlaying, currentTime, duration, toggle, seek } = usePlayer();
   const mountedRef = useRef(true);
   useEffect(() => () => { mountedRef.current = false; }, []);
@@ -143,6 +150,14 @@ export default function ImmersiveNuggetView({
   const [unlockedIds, setUnlockedIds] = useState<Set<string>>(new Set());
   const [activeIndex, setActiveIndex] = useState(0);
   const [nuggetDismissed, setNuggetDismissed] = useState(false);
+  // PROTOTYPE (iOS shell): backdrop color sampled from the cover art.
+  const [nativeBgHsl, setNativeBgHsl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isNativeApp() || !artUrl) return;
+    let cancelled = false;
+    extractDominantHsl(artUrl).then((hsl) => { if (!cancelled) setNativeBgHsl(hsl); });
+    return () => { cancelled = true; };
+  }, [artUrl]);
   const userDismissedRef = useRef(false); // true when user manually dismissed via chevron
   const [deepDiveText, setDeepDiveText] = useState<string | null>(null);
   const [deepDiveFollowUp, setDeepDiveFollowUp] = useState<string | null>(null);
@@ -493,6 +508,11 @@ export default function ImmersiveNuggetView({
       }
     } catch (e) {
       console.error("[ImmersiveView] Deep dive failed:", e);
+      // Say so instead of silently snapping back to "Tell me more".
+      if (mountedRef.current && prevTrackKeyRef.current === requestTrackKey) {
+        setDeepDiveText("Couldn't load more on this one right now. Try again in a moment.");
+        setDeepDiveFollowUp(null);
+      }
     } finally {
       if (!mountedRef.current) return;
       deepDiveLoadingRef.current = false;
@@ -726,7 +746,14 @@ export default function ImmersiveNuggetView({
     >
       {/* Background */}
       <div className="absolute inset-0 pointer-events-none">
-        {artUrl && (
+        {nativeBgHsl ? (
+          // PROTOTYPE (iOS shell): Spotify's guidelines say not to alter cover
+          // art, so the backdrop is a color taken from it instead of a blur.
+          <div
+            className="absolute inset-0 transition-[background] duration-700"
+            style={{ background: `radial-gradient(120% 80% at 50% 20%, hsl(${nativeBgHsl} / 0.55), hsl(${nativeBgHsl} / 0.15) 55%, #000 100%)` }}
+          />
+        ) : artUrl && !isNativeApp() && (
           <img src={artUrl} alt="" loading="eager" decoding="async" className="absolute inset-0 w-full h-full object-cover"
             style={{ filter: "blur(48px) brightness(0.25) saturate(1.4)", transform: "scale(1.3)" }} />
         )}
@@ -792,28 +819,29 @@ export default function ImmersiveNuggetView({
             </SwipeableNuggetStack>
           </motion.div>
         ) : (
-          /* Loading placeholder — only ever visible while the first
-             nugget is still in flight. No button, no false promise:
-             the orchestrator's researching pill provides the loading
-             affordance. */
+          /* Keep the research status anchored to the artwork on every screen size. */
           <motion.div
             key="loading-placeholder"
-            className="w-full h-full flex items-center justify-center"
+            className="w-full h-full flex flex-col items-center justify-center gap-6"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.3 }}
           >
             {artUrl && (
-              <img
-                src={artUrl}
-                alt=""
-                loading="eager"
-                decoding="async"
-                className={`w-56 h-56 rounded-2xl shadow-2xl object-cover opacity-80 ${
-                  isPlaying ? "animate-cover-pulse" : ""
-                }`}
-              />
+              <div className="relative">
+                {/* Researching: uneven light drifting around the rim. */}
+                <div className="research-rim research-rim--glow" aria-hidden />
+                <div className="research-rim" aria-hidden />
+                <img
+                  src={artUrl}
+                  alt=""
+                  loading="eager"
+                  decoding="async"
+                  className="relative w-56 h-56 max-w-[50dvh] max-h-[50dvh] rounded-2xl shadow-2xl object-cover opacity-80"
+                />
+              </div>
             )}
+            <StoryResearchStatus message={storiesStatus} busy={researching} />
           </motion.div>
         )}
       </div>
@@ -827,7 +855,10 @@ export default function ImmersiveNuggetView({
           renderNuggetCard for the dots JSX. */}
 
       {/* Mini player */}
-      <div className="relative z-20 bg-black" style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}>
+      {/* Floating card inset from the screen edges, so the phone's rounded
+          corners never clip the cover art (Spotify does the same). */}
+      <div className={isNativeApp() ? "relative z-20 bg-black px-4 pt-2" : "relative z-20 bg-black"}
+        style={{ paddingBottom: isNativeApp() ? "calc(env(safe-area-inset-bottom, 0px) + 12px)" : "env(safe-area-inset-bottom, 0px)" }}>
         <MiniPlayer
           artUrl={artUrl}
           trackTitle={trackTitle}

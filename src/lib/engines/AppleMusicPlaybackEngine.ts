@@ -271,12 +271,7 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
     try { this.music?.pause(); } catch { /* already paused */ }
   }
 
-  /** Sync internal tracking to match an externally-changed track.
-   *  No-op for Apple Music: MusicKit JS has no cross-device detection,
-   *  so there's no external state to sync to. PlayerContext guards
-   *  syncExternalTrack on service === "spotify", so this is never called
-   *  in current flows — but we implement it to satisfy the PlaybackEngine
-   *  interface without setting phantom state that could mislead consumers. */
+  /** MusicKit already owns its queue when the player adopts the currently loaded track. */
   syncUri(_trackUri: string): void {
     // intentionally empty
   }

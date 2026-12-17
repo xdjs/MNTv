@@ -114,7 +114,7 @@ export default function SearchOverlay({ open, onClose }: Props) {
           className="fixed inset-0 z-50 flex flex-col bg-background/95 backdrop-blur-xl"
         >
           {/* Search bar */}
-          <div className="flex items-center gap-3 md:gap-4 px-4 md:px-10 pt-6 md:pt-8">
+          <div className="flex items-center gap-3 md:gap-4 px-4 md:px-10 pt-[calc(env(safe-area-inset-top,0px)+1.5rem)] md:pt-[calc(env(safe-area-inset-top,0px)+2rem)]">
             <Search size={24} className="text-muted-foreground shrink-0" />
             <input
               ref={inputRef}
@@ -150,24 +150,26 @@ export default function SearchOverlay({ open, onClose }: Props) {
                     <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-4">From {sourceLabel}</h2>
 
                     {searchResults!.artists.length > 0 && (
-                      <section className="mb-8">
+                      // One sideways-scrolling row, so a long artist list never
+                      // pushes the songs below the fold.
+                      <section className="mb-6">
                         <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3">Artists</h3>
-                        <div className="flex flex-wrap gap-4">
+                        <div className="-mx-1 flex gap-3 overflow-x-auto scrollbar-hide px-1 pb-1">
                           {searchResults!.artists.map((a) => (
                             <button
                               key={a.id || a.name}
                               onClick={() => { onClose(); navigate(buildArtistRoute(a)); }}
-                              className="flex items-center gap-3 rounded-xl bg-foreground/5 p-3 pr-6 transition-colors hover:bg-foreground/10"
+                              className="flex w-20 flex-shrink-0 flex-col items-center gap-1.5 rounded-xl p-1 transition-colors hover:bg-foreground/10"
                             >
                               {a.imageUrl ? (
-                                <RemoteImage src={a.imageUrl} alt={a.name} className="h-12 w-12 rounded-full object-cover"
-                                  fallback={<div className="h-12 w-12 rounded-full bg-foreground/10" />} />
+                                <RemoteImage src={a.imageUrl} alt={a.name} className="h-16 w-16 rounded-full object-cover"
+                                  fallback={<div className="h-16 w-16 rounded-full bg-foreground/10" />} />
                               ) : (
-                                <div className="h-12 w-12 rounded-full bg-foreground/10 flex items-center justify-center text-muted-foreground text-lg font-bold">
+                                <div className="h-16 w-16 rounded-full bg-foreground/10 flex items-center justify-center text-muted-foreground text-lg font-bold">
                                   {a.name[0]}
                                 </div>
                               )}
-                              <p className="text-sm font-bold text-foreground">{a.name}</p>
+                              <p className="w-full truncate text-center text-xs font-semibold text-foreground">{a.name}</p>
                             </button>
                           ))}
                         </div>
@@ -176,7 +178,7 @@ export default function SearchOverlay({ open, onClose }: Props) {
 
                     {searchResults!.tracks.length > 0 && (
                       <section className="mb-8">
-                        <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3">Tracks</h3>
+                        <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground mb-3">Songs</h3>
                         <div className="space-y-2">
                           {searchResults!.tracks.map((t, i) => (
                             <button

@@ -6,6 +6,11 @@ import { useUserProfile } from "@/hooks/useMusicNerdState";
 import { useCurrentlyPlaying, type ExternalTrack } from "@/hooks/useCurrentlyPlaying";
 import { SpotifyPlaybackEngine, type SpotifyStateTrack } from "@/lib/engines/SpotifyPlaybackEngine";
 import { AppleMusicPlaybackEngine } from "@/lib/engines/AppleMusicPlaybackEngine";
+import { AppRemotePlaybackEngine } from "@/lib/engines/AppRemotePlaybackEngine";
+import { AppleNativePlaybackEngine } from "@/lib/engines/AppleNativePlaybackEngine";
+import { SpotifyRemote, isNativeApp } from "@/lib/native/spotifyRemote";
+import { getServiceFromUri } from "@/lib/trackUri";
+import { STAGING_STORIES } from "@/lib/stories/reader";
 import type { PlaybackEngine, ServiceType } from "@/lib/engines/types";
 import type { Nugget, Source } from "@/mock/types";
 
@@ -152,7 +157,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // External playback detection — Spotify-only (Apple Music has no cross-device API)
   const [isExternalListenMode, setIsExternalListenMode] = useState(false);
   const externalTrack = useCurrentlyPlaying({
-    suppressPolling: activePlayer !== "none" || profile?.streamingService !== "Spotify",
+    suppressPolling: activePlayer !== "none" || profile?.streamingService !== "Spotify" || isNativeApp(),
     ownDeviceId: spDeviceId,
   });
   const setExternalListenMode = useCallback((mode: boolean) => {
@@ -265,6 +270,40 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // Determine which engine to create based on profile service + token.
     // Apple Music and Spotify are mutually exclusive — only one engine at a time.
 
+    // PROTOTYPE: inside the iOS shell, Apple Music plays through the Apple
+    // Music app (native MusicKit). No MusicKit JS, so no token gate.
+    if (service === "Apple Music" && isNativeApp()) {
+      const am = new AppleNativePlaybackEngine({
+        onReady: () => {
+          setSpReady(true);
+          setSpDeviceId(null);
+        },
+        onSpotifyStateTrack: (track) => setSpotifyStateTrack(track),
+        onCannotPlay: (reason) =>
+          reason === "subscription"
+            ? toast("Apple Music subscription needed", { description: "MNTV plays full songs through your Apple Music subscription." })
+            : toast("Allow Apple Music", { description: "Turn on Media & Apple Music for MNTV in Settings to play songs." }),
+        onError: (message) => toast.error(message),
+      });
+      const unsubState = am.onStateChange((state) => {
+        setSpPlaying(state.isPlaying);
+        setSpTime(state.currentTime);
+        if (state.duration != null) setSpDuration(state.duration);
+      });
+      engineRef.current = am;
+      am.init().catch((err) => {
+        console.error("[Player] native Apple Music engine init failed:", err);
+        if (engineRef.current === am) engineRef.current = null;
+      });
+      return () => {
+        unsubState();
+        am.cleanup();
+        if (engineRef.current === am) engineRef.current = null;
+        setSpReady(false);
+        setSpDeviceId(null);
+      };
+    }
+
     if (service === "Apple Music" && hasMusicToken) {
       let cancelled = false;
       let currentEngine: AppleMusicPlaybackEngine | null = null;
@@ -314,6 +353,40 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (engineRef.current === currentEngine) engineRef.current = null;
         setSpReady(false);
         setSpDeviceId(null);
+      };
+    }
+
+    // PROTOTYPE: inside the iOS shell, Spotify playback goes through the
+    // Spotify app (App Remote). No Spotify login with MNTV, so no token gate.
+    if (service === "Spotify" && isNativeApp()) {
+      const ar = new AppRemotePlaybackEngine({
+        onReady: () => {
+          setSpReady(true);
+          setSpDeviceId(null);
+        },
+        onSpotifyStateTrack: (track) => setSpotifyStateTrack(track),
+        onNotInstalled: () => {
+          toast("Get Spotify to listen", { description: "MNTV plays music through the Spotify app." });
+          SpotifyRemote.showGetSpotify().catch(() => {});
+        },
+        onOnDemandUnavailable: () =>
+          toast("Opened in Spotify", { description: "Spotify Free can't pick a single song here. Start it in Spotify and MNTV will follow." }),
+      });
+      const unsubState = ar.onStateChange((state) => {
+        setSpPlaying(state.isPlaying);
+        setSpTime(state.currentTime);
+        if (state.duration != null) setSpDuration(state.duration);
+      });
+      engineRef.current = ar;
+      ar.init().catch((err) => {
+        console.error("[Player] App Remote engine init failed:", err);
+        if (engineRef.current === ar) engineRef.current = null;
+      });
+      return () => {
+        unsubState();
+        ar.cleanup();
+        if (engineRef.current === ar) engineRef.current = null;
+        setSpReady(false);
       };
     }
 
@@ -412,16 +485,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setActivePlayer(spReady && trackUri && engineService ? engineService : "none");
   }, [spReady]);
 
-  /** Sync tracking state to match an externally-changed track.
-   *  Spotify-only — Apple Music has no cross-device detection.
-   *  Unlike loadTrack, this does NOT pause or restart playback — the SDK
-   *  is already playing the right track. */
+  /** Adopt a track already reported by the active SDK without restarting it.
+   * Apple Music can have the selected song loaded before Listen opens. */
   const syncExternalTrack = useCallback((trackUri: string) => {
-    if (engineRef.current?.service !== "spotify") return;
+    const service = engineRef.current?.service;
+    if (!service || service === "none" || getServiceFromUri(trackUri) !== service) return;
+    if (service !== "spotify" && !STAGING_STORIES) return;
     setCurrentTrackUri(trackUri);
     currentTrackUriRef.current = trackUri;
     hasAutoPlayedRef.current = true;
-    setActivePlayer("spotify");
+    setActivePlayer(service);
     // Update engine's lastUri so end-of-track detection works for
     // externally-synced tracks (e.g. user skipped on Spotify app).
     engineRef.current?.syncUri(trackUri);

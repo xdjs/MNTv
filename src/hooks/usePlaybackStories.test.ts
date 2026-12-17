@@ -48,6 +48,7 @@ it("clears a displayed card on a conflicting credit or playback switch", async (
   expect(result.current.nuggets).toEqual([]);
   expect(result.current.sources.size).toBe(0);
   await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.status).toBe("Couldn’t match this recording to a Music Nerd artist");
   expect(read).toHaveBeenCalledTimes(1);
 });
 

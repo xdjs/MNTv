@@ -1,4 +1,5 @@
 import { artistTrackListenHref } from "@/lib/artistTrackListenHref";
+import ArtistHeroImage from "@/components/ArtistHeroImage";
 import { useParams, useNavigate } from "react-router-dom";
 import RemoteImage from "@/components/RemoteImage";
 import { ArrowLeft, Loader2 } from "lucide-react";
@@ -457,17 +458,12 @@ function RealArtistProfileInner({ service, artist, trackTiles, tracksLabel, trac
     <div className="min-h-screen bg-background">
       {/* Hero */}
       <div className="relative h-60 md:h-80 overflow-hidden">
-        <RemoteImage
-          src={heroImage}
-          alt={artist.name}
-          eager
-          className="h-full w-full object-cover blur-[8px] scale-110 brightness-[0.4]"
-        />
+        <ArtistHeroImage src={heroImage} alt={artist.name} />
         <div className="absolute inset-0 bg-gradient-to-t from-background via-background/40 to-transparent" />
 
         <button
           onClick={() => navigate("/browse")}
-          className={`absolute top-6 left-4 md:top-8 md:left-10 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
+          className={`absolute top-[calc(env(safe-area-inset-top,0px)+1.5rem)] left-4 md:top-[calc(env(safe-area-inset-top,0px)+2rem)] md:left-10 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
             zone === 'header' ? "tv-focus-glow scale-110" : ""
           }`}
         >
@@ -674,17 +670,12 @@ function MockArtistProfileInner({ artist, tracksData, albumTiles, relatedTiles }
     <div className="min-h-screen bg-background">
       {/* Hero */}
       <div className="relative h-60 md:h-80 overflow-hidden">
-        <RemoteImage
-          src={heroImage}
-          alt={artist.name}
-          eager
-          className="h-full w-full object-cover blur-[8px] scale-110 brightness-[0.4]"
-        />
+        <ArtistHeroImage src={heroImage} alt={artist.name} />
         <div className="absolute inset-0 bg-gradient-to-t from-background via-background/40 to-transparent" />
 
         <button
           onClick={() => navigate("/browse")}
-          className={`absolute top-6 left-4 md:top-8 md:left-10 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
+          className={`absolute top-[calc(env(safe-area-inset-top,0px)+1.5rem)] left-4 md:top-[calc(env(safe-area-inset-top,0px)+2rem)] md:left-10 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-foreground/10 text-foreground backdrop-blur-sm transition-all hover:bg-foreground/20 ${
             zone === 'header' ? "tv-focus-glow scale-110" : ""
           }`}
         >

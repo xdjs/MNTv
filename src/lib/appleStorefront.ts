@@ -19,6 +19,9 @@
  *  default that matches the backend's `safeStorefront()` helper. */
 export function readAppleStorefront(): string {
   try {
+    // iOS shell: native MusicKit stores the storefront (no MusicKit JS there).
+    const native = localStorage.getItem("mntv.appleStorefront");
+    if (native && native.length === 2) return native;
     const music = window.MusicKit?.getInstance?.();
     const code = music?.storefrontCountryCode;
     return typeof code === "string" && code.length === 2 ? code.toLowerCase() : "us";
