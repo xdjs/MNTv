@@ -7,6 +7,7 @@ export interface ExternalTrack {
   album: string;
   albumArtUrl: string;
   spotifyUri: string;
+  artistUri?: string;
   isPlaying: boolean;
   progressMs: number;
   durationMs: number;
@@ -26,6 +27,7 @@ export function useCurrentlyPlaying({ suppressPolling, ownDeviceId }: Options = 
   const { hasSpotifyToken, getValidToken } = useSpotifyToken();
   const [externalTrack, setExternalTrack] = useState<ExternalTrack | null>(null);
   const retryAfterRef = useRef<number>(0);
+  const polls = useRef({ latest: 0 });
 
   // Stabilize ownDeviceId so that the effect/callback deps don't fire every render
   // when ownDeviceId is derived from a non-memoized expression. We only want the
@@ -39,13 +41,18 @@ export function useCurrentlyPlaying({ suppressPolling, ownDeviceId }: Options = 
     // Respect rate-limit backoff
     if (Date.now() < retryAfterRef.current) return;
 
+    // A late poll must not replace a newer recording or restart remote
+    // listening after we hand playback to the local player.
+    const pollId = ++polls.current.latest;
     const token = await getValidToken();
-    if (!token) return;
+    if (!token || pollId !== polls.current.latest) return;
 
     try {
       const res = await fetch("https://api.spotify.com/v1/me/player/currently-playing", {
         headers: { Authorization: `Bearer ${token}` },
       });
+
+      if (pollId !== polls.current.latest) return;
 
       // 204 = nothing playing
       if (res.status === 204) {
@@ -68,6 +75,7 @@ export function useCurrentlyPlaying({ suppressPolling, ownDeviceId }: Options = 
       if (!res.ok) return;
 
       const data = await res.json();
+      if (pollId !== polls.current.latest) return;
 
       // Not a track (could be podcast, ad, etc.)
       if (data.currently_playing_type !== "track" || !data.item) {
@@ -89,6 +97,7 @@ export function useCurrentlyPlaying({ suppressPolling, ownDeviceId }: Options = 
         album: track.album?.name || "",
         albumArtUrl: track.album?.images?.[0]?.url || "",
         spotifyUri: track.uri || "",
+        artistUri: track.artists?.length === 1 ? track.artists[0].uri : undefined,
         isPlaying: data.is_playing ?? false,
         progressMs: data.progress_ms ?? 0,
         durationMs: track.duration_ms ?? 0,
@@ -109,9 +118,13 @@ export function useCurrentlyPlaying({ suppressPolling, ownDeviceId }: Options = 
     }
 
     // Poll immediately, then on interval
+    const sequence = polls.current;
     poll();
     const id = setInterval(poll, POLL_INTERVAL);
-    return () => clearInterval(id);
+    return () => {
+      ++sequence.latest;
+      clearInterval(id);
+    };
   }, [hasSpotifyToken, suppressPolling, poll]);
 
   return externalTrack;

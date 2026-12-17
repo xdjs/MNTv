@@ -1,3 +1,5 @@
+import { stagingTracks } from "@/lib/stories/stagingCatalog";
+import { STAGING_STORIES } from "@/lib/stories/reader";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search, LogOut, Heart, ChevronDown } from "lucide-react";
@@ -75,7 +77,7 @@ export default function Browse() {
     readyCount: artistUpdatesReady,
   } = useArtistUpdatesContext();
 
-  const demoItems = [
+  const demoItems = STAGING_STORIES ? stagingTracks(profile?.streamingService === "Apple Music") : [
     {
       id: "demo-around-the-world",
       imageUrl: "https://i.scdn.co/image/ab67616d0000b2738ac778cc7d88779f74d33311",

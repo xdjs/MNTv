@@ -1,4 +1,5 @@
 import { ensureSupabaseSession } from "@/lib/ensureSupabaseSession";
+import { STAGING_STORIES } from "@/lib/stories/reader";
 import { hasFactEvidence } from "../../../supabase/functions/_shared/hasFactEvidence";
 import { useState, useCallback, useRef, useEffect } from "react";
 import RemoteImage from "@/components/RemoteImage";
@@ -39,7 +40,7 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
 
   const buttonRefs = [useRef<HTMLButtonElement>(null), useRef<HTMLAnchorElement>(null), useRef<HTMLButtonElement>(null)];
   const contentScrollRef = useRef<HTMLDivElement>(null);
-  const buttonCount = source?.url ? 3 : 2;
+  const buttonCount = !STAGING_STORIES && source?.url ? 3 : 2;
 
   // Auto-focus first button on mount
   useEffect(() => {
@@ -49,7 +50,7 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
   // Re-focus after content swap
   useEffect(() => {
     const idx = Math.min(focusIndex, buttonCount - 1);
-    const ref = buttonRefs[source?.url ? idx : (idx === 0 ? 0 : 2)];
+    const ref = buttonRefs[buttonCount === 3 ? idx : (idx === 0 ? 0 : 2)];
     ref.current?.focus();
   }, [currentView, loading]);
 
@@ -65,7 +66,7 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
         e.preventDefault();
         setFocusIndex(prev => {
           const next = Math.max(0, prev - 1);
-          const ref = buttonRefs[source?.url ? next : (next === 0 ? 0 : 2)];
+          const ref = buttonRefs[buttonCount === 3 ? next : (next === 0 ? 0 : 2)];
           ref.current?.focus();
           return next;
         });
@@ -74,7 +75,7 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
         e.preventDefault();
         setFocusIndex(prev => {
           const next = Math.min(buttonCount - 1, prev + 1);
-          const ref = buttonRefs[source?.url ? next : (next === 0 ? 0 : 2)];
+          const ref = buttonRefs[buttonCount === 3 ? next : (next === 0 ? 0 : 2)];
           ref.current?.focus();
           return next;
         });
@@ -121,6 +122,10 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
   }, [onClose, buttonCount, source?.url, entries.length]);
 
   const explore = useCallback(async () => {
+    if (STAGING_STORIES) {
+      if (isSafeUrl(source?.url)) window.open(source.url, "_blank", "noopener,noreferrer");
+      return;
+    }
     setLoading(true);
     try {
       const context = [
@@ -221,7 +226,7 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
           <MusicNerdLogo size={28} glow />
           <div className="flex-1 min-w-0">
             <span className="text-xs font-semibold uppercase tracking-widest text-primary">
-              {kindLabels[nugget.kind] || nugget.kind}
+              {STAGING_STORIES && nugget.kind === "context" ? "The album" : kindLabels[nugget.kind] || nugget.kind}
             </span>
             <p className="text-xs md:text-sm text-muted-foreground mt-0.5 truncate">
               {artist} — {trackTitle}
@@ -351,11 +356,11 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
             disabled={loading}
             className="flex items-center gap-1.5 md:gap-2 rounded-xl bg-primary/15 px-4 py-2.5 md:px-6 md:py-3 text-sm md:text-base font-medium text-primary transition-all hover:bg-primary/25 disabled:opacity-50 tv-focus-visible"
           >
-            <ChevronRight size={16} />
+            {STAGING_STORIES ? <ExternalLink size={16} /> : <ChevronRight size={16} />}
             {entries.length === 0 ? "Tell me more" : "Keep exploring"}
           </button>
 
-          {isSafeUrl(source?.url) && (
+          {!STAGING_STORIES && isSafeUrl(source?.url) && (
             <a
               ref={buttonRefs[1] as React.RefObject<HTMLAnchorElement>}
               href={source.url}

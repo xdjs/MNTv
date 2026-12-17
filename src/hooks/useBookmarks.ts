@@ -1,3 +1,4 @@
+import { STAGING_STORIES } from "@/lib/stories/reader";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import { useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -83,7 +84,7 @@ export function useBookmarks() {
 
   const listQuery = useQuery<Bookmark[]>({
     queryKey: QUERY_KEY,
-    enabled: isSignedIn,
+    enabled: isSignedIn && !STAGING_STORIES,
     staleTime: 60_000,
     queryFn: async () => {
       const auth = await resolveServiceAuth(getValidToken, hasSpotifyToken, hasAppleToken);
@@ -191,6 +192,7 @@ export function useBookmarks() {
   }
 
   function toggle(nugget: BookmarkPayload) {
+    if (STAGING_STORIES) return;
     // Rapid double-taps during an in-flight add would find the optimistic
     // row via natural-key lookup, then call removeMutation with the fake
     // `optimistic-${Date.now()}` id — the server's `.eq("id", ...)` query

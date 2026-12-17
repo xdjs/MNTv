@@ -1,3 +1,5 @@
+import { readArtistUpdates, STAGING_STORIES } from "@/lib/stories/reader";
+import { watchStoryRead } from "@/lib/stories/watchStoryRead";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -33,6 +35,8 @@ export function useArtistLatestFacts(
   const storefront = service === "apple" ? readAppleStorefront() : "";
   const [updates, setUpdates] = useState<ArtistUpdate[]>([]);
   const [loading, setLoading] = useState(false);
+  const identity = JSON.stringify([artistName, artistId, service]);
+  const [loadedFor, setLoadedFor] = useState("");
 
   useEffect(() => {
     if (!artistName) {
@@ -43,6 +47,16 @@ export function useArtistLatestFacts(
     let cancelled = false;
     setUpdates([]);
     setLoading(true);
+    if (STAGING_STORIES) {
+      return watchStoryRead(
+        signal => readArtistUpdates(artistName, artistId, service === "apple", signal),
+        rows => {
+          setLoadedFor(identity);
+          setUpdates(rows ?? []);
+          setLoading(rows === undefined);
+        },
+      );
+    }
     (async () => {
       try {
         const { data, error } = await supabase.functions.invoke("artist-updates", {
@@ -71,7 +85,7 @@ export function useArtistLatestFacts(
       }
     })();
     return () => { cancelled = true; };
-  }, [artistName, tier, artistId, service, storefront]);
+  }, [artistName, tier, artistId, service, storefront, identity]);
 
-  return { updates, loading };
+  return { updates: STAGING_STORIES && identity !== loadedFor ? [] : updates, loading };
 }

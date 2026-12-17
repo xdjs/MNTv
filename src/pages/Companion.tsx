@@ -1,3 +1,4 @@
+import { STAGING_STORIES } from "@/lib/stories/reader";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import { useParams } from "react-router-dom";
 import RemoteImage from "@/components/RemoteImage";
@@ -101,6 +102,11 @@ export default function Companion() {
 
   useEffect(() => {
     if (!trackInfo) return;
+    if (STAGING_STORIES) {
+      setLoading(false);
+      setError("Open the song in Music Nerd TV to see current stories.");
+      return;
+    }
 
     async function fetchCompanion() {
       setLoading(true);

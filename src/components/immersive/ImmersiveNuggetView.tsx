@@ -1,3 +1,4 @@
+import { STAGING_STORIES } from "@/lib/stories/reader";
 import { ensureSupabaseSession } from "@/lib/ensureSupabaseSession";
 import { hasFactEvidence } from "../../../supabase/functions/_shared/hasFactEvidence";
 import { memo, useState, useEffect, useRef, useCallback } from "react";
@@ -64,7 +65,11 @@ const BookmarkButton = memo(function BookmarkButton({
   isBookmarked: BookmarksApi["isBookmarked"];
   toggle: BookmarksApi["toggle"];
 }) {
-  const saved = isBookmarked(
+  // Keep only the ID in this tab. The legacy bookmark endpoint persists a
+  // copy and cannot represent withdrawal of a published Music Nerd story.
+  const key = "mntv:saved:" + activeNugget.id;
+  const [localSave, setLocalSave] = useState(() => STAGING_STORIES && sessionStorage.getItem(key) === "1");
+  const saved = STAGING_STORIES ? localSave : isBookmarked(
     activeNugget.headline || activeNugget.text,
     activeNugget.trackId,
     activeNugget.kind,
@@ -77,6 +82,12 @@ const BookmarkButton = memo(function BookmarkButton({
       }`}
       onClick={(e) => {
         e.stopPropagation();
+        if (STAGING_STORIES) {
+          if (saved) sessionStorage.removeItem(key);
+          else sessionStorage.setItem(key, "1");
+          setLocalSave(!saved);
+          return;
+        }
         toggle({
           trackId: activeNugget.trackId,
           artist,
@@ -90,7 +101,7 @@ const BookmarkButton = memo(function BookmarkButton({
       }}
     >
       <Heart className="w-3 h-3" fill={saved ? "currentColor" : "none"} />
-      {saved ? "Saved" : "Save"}
+      {saved ? "Saved" : "Save"}{STAGING_STORIES && " this session"}
     </button>
   );
 });
@@ -349,7 +360,9 @@ export default function ImmersiveNuggetView({
   // nugget exists.
   const activeNugget = nuggets[activeIndex] ?? nuggets[0];
   const activeSource = activeNugget ? sources.get(activeNugget.sourceId) : undefined;
-  const unlockedCount = unlockedIds.size;
+  // A complete API response is available to browse immediately. The
+  // playback timer still controls automatic advances.
+  const unlockedCount = STAGING_STORIES ? nuggets.length : unlockedIds.size;
   const isTypewriterDone = activeNugget ? typewriterDoneIds.has(activeNugget.id) : false;
   const showCard = activeNugget && !nuggetDismissed;
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
@@ -448,6 +461,10 @@ export default function ImmersiveNuggetView({
 
   const handleTellMeMore = useCallback(async () => {
     if (!activeNugget || deepDiveLoadingRef.current) return;
+    if (STAGING_STORIES) {
+      if (isSafeUrl(activeSource?.url)) window.open(activeSource.url, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (deepDiveSessionCount >= MAX_DEEP_DIVES_PER_SESSION) {
       setDeepDiveRateLimited(true);
       return;
@@ -545,7 +562,8 @@ export default function ImmersiveNuggetView({
               backdrop. */}
           <div className="absolute bottom-0 left-0 right-0 px-5 pb-5 z-10">
             <span className="text-[10px] uppercase tracking-[0.2em] text-white/60 mb-2 block" style={{ textShadow: "0 1px 4px rgba(0,0,0,0.8)" }}>
-              {activeNugget ? (KIND_LABELS[activeNugget.kind] || activeNugget.kind) : ""}
+              {STAGING_STORIES && activeNugget?.kind === "context"
+                ? "The album" : activeNugget ? (KIND_LABELS[activeNugget.kind] || activeNugget.kind) : ""}
             </span>
             <div className="min-h-[3.5rem]">
             {activeNugget && (
@@ -646,7 +664,7 @@ export default function ImmersiveNuggetView({
           )}
 
           <div className="flex gap-2 flex-wrap mb-3">
-            {isSafeUrl(activeSource?.url) && (
+            {!STAGING_STORIES && isSafeUrl(activeSource?.url) && (
               <a href={activeSource.url} target="_blank" rel="noopener noreferrer"
                 className="text-xs px-3 py-1.5 rounded-full bg-white/10 text-white/60 active:scale-95 transition-transform">
                 View Source
@@ -659,10 +677,11 @@ export default function ImmersiveNuggetView({
             >
               {deepDiveLoading ? <><Loader2 className="w-3 h-3 animate-spin" /> Thinking...</>
                 : deepDiveRateLimited ? "Limit reached"
-                : deepDiveText ? "Go deeper" : "Tell me more"}
+                : STAGING_STORIES ? "Tell me more ↗" : deepDiveText ? "Go deeper" : "Tell me more"}
             </button>
-            {activeNugget && bookmarks.signedIn && (
+            {activeNugget && (STAGING_STORIES || bookmarks.signedIn) && (
               <BookmarkButton
+                key={activeNugget.id}
                 activeNugget={activeNugget}
                 activeSource={activeSource}
                 artist={artist}
@@ -684,7 +703,7 @@ export default function ImmersiveNuggetView({
           </div>
 
           {activeSource && (
-            <p className="text-[10px] text-white/20">{activeSource.publisher}</p>
+            <p className={STAGING_STORIES ? "text-xs text-white/60 break-words" : "text-[10px] text-white/20"}>{activeSource.publisher}</p>
           )}
         </div>
       </div>

@@ -48,6 +48,7 @@ export interface SpotifyStateTrack {
   albumArtUrl: string;
   spotifyUri: string;
   spotifyAlbumUri: string;
+  artistUri?: string;
 }
 
 // ── Engine ────────────────────────────────────────────────────────────
@@ -382,6 +383,7 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
         album: ct.album?.name || "",
         albumArtUrl: ct.album?.images?.[0]?.url || "",
         spotifyUri: ct.uri,
+        artistUri: ct.artists?.length === 1 ? ct.artists[0].uri : undefined,
         spotifyAlbumUri: ct.album?.uri || "",
       });
     }
