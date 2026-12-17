@@ -360,7 +360,9 @@ export default function ImmersiveNuggetView({
   // nugget exists.
   const activeNugget = nuggets[activeIndex] ?? nuggets[0];
   const activeSource = activeNugget ? sources.get(activeNugget.sourceId) : undefined;
-  const unlockedCount = unlockedIds.size;
+  // A complete API response is available to browse immediately. The
+  // playback timer still controls automatic advances.
+  const unlockedCount = STAGING_STORIES ? nuggets.length : unlockedIds.size;
   const isTypewriterDone = activeNugget ? typewriterDoneIds.has(activeNugget.id) : false;
   const showCard = activeNugget && !nuggetDismissed;
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
@@ -560,7 +562,8 @@ export default function ImmersiveNuggetView({
               backdrop. */}
           <div className="absolute bottom-0 left-0 right-0 px-5 pb-5 z-10">
             <span className="text-[10px] uppercase tracking-[0.2em] text-white/60 mb-2 block" style={{ textShadow: "0 1px 4px rgba(0,0,0,0.8)" }}>
-              {activeNugget ? (KIND_LABELS[activeNugget.kind] || activeNugget.kind) : ""}
+              {STAGING_STORIES && activeNugget?.kind === "context"
+                ? "The album" : activeNugget ? (KIND_LABELS[activeNugget.kind] || activeNugget.kind) : ""}
             </span>
             <div className="min-h-[3.5rem]">
             {activeNugget && (
@@ -700,7 +703,7 @@ export default function ImmersiveNuggetView({
           </div>
 
           {activeSource && (
-            <p className="text-[10px] text-white/20">{activeSource.publisher}</p>
+            <p className={STAGING_STORIES ? "text-xs text-white/60 break-words" : "text-[10px] text-white/20"}>{activeSource.publisher}</p>
           )}
         </div>
       </div>

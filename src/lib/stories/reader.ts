@@ -108,7 +108,9 @@ export async function readStories(request: StoryRequest, signal: AbortSignal): P
 
 export function storySource(story: PublishedStory) {
   const { url, title } = story.source;
-  const publisher = new URL(url).hostname.replace(/^www\./, "");
+  const location = new URL(url);
+  const publisher = title && location.pathname.startsWith("/storage/v1/object/public/vault-files/")
+    ? title.replace(/_/g, " ") : location.hostname.replace(/^www\./, "");
   return { id: story.id, type: "article" as const, url, title: title || publisher, publisher };
 }
 

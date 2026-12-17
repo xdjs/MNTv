@@ -226,7 +226,7 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
           <MusicNerdLogo size={28} glow />
           <div className="flex-1 min-w-0">
             <span className="text-xs font-semibold uppercase tracking-widest text-primary">
-              {kindLabels[nugget.kind] || nugget.kind}
+              {STAGING_STORIES && nugget.kind === "context" ? "The album" : kindLabels[nugget.kind] || nugget.kind}
             </span>
             <p className="text-xs md:text-sm text-muted-foreground mt-0.5 truncate">
               {artist} — {trackTitle}

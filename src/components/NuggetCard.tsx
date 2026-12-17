@@ -1,3 +1,4 @@
+import { STAGING_STORIES } from "@/lib/stories/reader";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Compass, BookOpen } from "lucide-react";
@@ -94,7 +95,7 @@ export default function NuggetCard({ nugget, animationStyle, onSourceClick, curr
             ? "0 0 20px 6px hsl(var(--neon-glow) / 0.5), 0 0 50px 12px hsl(var(--neon-glow) / 0.2)"
             : "0 0 8px 2px hsl(var(--neon-glow) / 0.15), 0 0 18px 4px hsl(var(--neon-glow) / 0.07)",
         }}
-        className={`apple-glass relative rounded-xl px-5 py-2.5 ml-2 transition-all duration-200 ${
+        className={`apple-glass ${STAGING_STORIES ? "bg-black/60" : ""} relative rounded-xl px-5 py-2.5 ml-2 transition-all duration-200 ${
           focused ? "scale-[1.03]" : "hover:scale-[1.02]"
         }`}
       >
@@ -187,7 +188,7 @@ export default function NuggetCard({ nugget, animationStyle, onSourceClick, curr
               {nugget.kind === "discovery" && <Compass size={12} className="text-primary" />}
               {nugget.kind === "context" && <BookOpen size={12} className="text-amber-400" />}
               <span className={`uppercase tracking-wider ${nugget.kind === "discovery" ? "text-primary" : nugget.kind === "context" ? "text-amber-400" : ""}`}>
-                {kindLabels[nugget.kind] || nugget.kind}
+                {STAGING_STORIES && nugget.kind === "context" ? "The album" : kindLabels[nugget.kind] || nugget.kind}
               </span>
               {currentTime && (
                 <>

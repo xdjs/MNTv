@@ -561,11 +561,13 @@ export default function Listen() {
     : "";
   const activeCredit = isExternalListenMode ? externalPlayback : spotifyStateTrack;
   const uri = realTrackMeta?.trackUri || trackUri;
-  const syncConflict = activeCredit?.spotifyUri && uri?.startsWith("spotify:track:") &&
-    activeCredit.spotifyUri !== uri && (isExternalListenMode || isPlaying);
+  const syncConflict = isExternalListenMode
+    ? !activeCredit?.spotifyUri || activeCredit.spotifyUri !== uri
+    : isPlaying && ((player.currentTrackUri && player.currentTrackUri !== uri) ||
+      (activeCredit?.spotifyUri && activeCredit.spotifyUri !== uri));
   const published = usePlaybackStories(trackId, STAGING_STORIES && track && uri && !syncConflict ? {
     uri, artist: track.artist, title: track.title, album: track.album, artistId: track.artistId,
-    spotifyCredit: activeCredit?.spotifyUri === uri && activeCredit.artistUri ? {
+    spotifyCredit: uri.startsWith("spotify:track:") && activeCredit?.spotifyUri === uri && activeCredit.artistUri ? {
       id: activeCredit.artistUri.replace(/^spotify:artist:/, ""), name: activeCredit.artist,
       title: activeCredit.title, album: activeCredit.album,
     } : undefined,
@@ -1502,7 +1504,7 @@ export default function Listen() {
             → full controls). */}
         <div
           className="fixed left-0 right-0 z-30 pointer-events-none transition-[bottom] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]"
-          style={{ bottom: barVisible ? 240 : 90 }}
+          style={{ bottom: barVisible ? 240 : STAGING_STORIES ? 160 : 90 }}
         >
           {/* Layout wrapper matching progress bar track horizontal bounds */}
           <div className="px-4 md:px-10">
@@ -1510,7 +1512,7 @@ export default function Listen() {
               <div className="w-14 shrink-0" />
               <div className="relative flex-1">
                 <AnimatePresence mode="wait">
-                  {activeNugget && activeNuggetPct != null && (
+                  {(!STAGING_STORIES || !isMobile) && activeNugget && activeNuggetPct != null && (
                     <motion.div
                       key={activeNugget.id}
                       initial={reopenedNuggetId === activeNugget.id
@@ -1744,7 +1746,7 @@ export default function Listen() {
         {isMobile && track && (
           <Suspense fallback={null}>
             <ImmersiveNuggetView
-              key={STAGING_STORIES ? trackId : undefined}
+              key={STAGING_STORIES ? JSON.stringify([trackId, track.artistId, uri]) : undefined}
               nuggets={trackNuggetsWithDevInjection}
               sources={aiSources}
               coverArtUrl={effectiveCoverArt}

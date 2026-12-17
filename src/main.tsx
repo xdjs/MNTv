@@ -1,3 +1,4 @@
+import { STAGING_STORIES } from "@/lib/stories/reader";
 import { createRoot } from "react-dom/client";
 import { Analytics, type BeforeSendEvent } from "@vercel/analytics/react";
 import App from "./App.tsx";
@@ -14,6 +15,6 @@ const stripUrlParams = (event: BeforeSendEvent): BeforeSendEvent => ({
 createRoot(document.getElementById("root")!).render(
   <>
     <App />
-    <Analytics beforeSend={stripUrlParams} />
+    {!STAGING_STORIES && <Analytics beforeSend={stripUrlParams} />}
   </>,
 );
