@@ -1,3 +1,4 @@
+import { STAGING_STORIES } from "@/lib/stories/reader";
 import { nuggetCacheKey } from "../../supabase/functions/_shared/nuggetCacheKey";
 import { artistUpdatesCacheKey } from "../../supabase/functions/_shared/artistUpdatesCacheKey";
 import { preparePreGenCacheEntry } from "@/lib/preGenCachePrefill";
@@ -1178,6 +1179,7 @@ export function useAINuggets(
   }, [trackId, artist, title, album, durationSec, tier, regenerateKey, getNuggetCache, setNuggetCache, setTrackListenCount]); // enrichment deliberately excluded — see enrichmentRef above
 
   useEffect(() => {
+    if (STAGING_STORIES) return;
     cancelledRef.current = false;
     generate();
     return () => {
@@ -1193,6 +1195,7 @@ export function useAINuggets(
   // "first nugget fast" which only applies to wave 1; waves 2/3 arrive
   // in the background while the user reads wave 1's content.
   useEffect(() => {
+    if (STAGING_STORIES) return;
     // The gate lives in shouldFireNextWave (tested). `loading` stays true
     // until wave 1's stream finishes; starting wave 2 earlier made two
     // runs write the same facts (DERBY "100°", 2026-12-08).

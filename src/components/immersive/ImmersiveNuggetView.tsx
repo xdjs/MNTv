@@ -1,3 +1,4 @@
+import { STAGING_STORIES } from "@/lib/stories/reader";
 import { ensureSupabaseSession } from "@/lib/ensureSupabaseSession";
 import { hasFactEvidence } from "../../../supabase/functions/_shared/hasFactEvidence";
 import { memo, useState, useEffect, useRef, useCallback } from "react";
@@ -64,7 +65,11 @@ const BookmarkButton = memo(function BookmarkButton({
   isBookmarked: BookmarksApi["isBookmarked"];
   toggle: BookmarksApi["toggle"];
 }) {
-  const saved = isBookmarked(
+  // Keep only the ID in this tab. The legacy bookmark endpoint persists a
+  // copy and cannot represent withdrawal of a published Music Nerd story.
+  const key = "mntv:saved:" + activeNugget.id;
+  const [localSave, setLocalSave] = useState(() => STAGING_STORIES && sessionStorage.getItem(key) === "1");
+  const saved = STAGING_STORIES ? localSave : isBookmarked(
     activeNugget.headline || activeNugget.text,
     activeNugget.trackId,
     activeNugget.kind,
@@ -77,6 +82,12 @@ const BookmarkButton = memo(function BookmarkButton({
       }`}
       onClick={(e) => {
         e.stopPropagation();
+        if (STAGING_STORIES) {
+          if (saved) sessionStorage.removeItem(key);
+          else sessionStorage.setItem(key, "1");
+          setLocalSave(!saved);
+          return;
+        }
         toggle({
           trackId: activeNugget.trackId,
           artist,
@@ -90,7 +101,7 @@ const BookmarkButton = memo(function BookmarkButton({
       }}
     >
       <Heart className="w-3 h-3" fill={saved ? "currentColor" : "none"} />
-      {saved ? "Saved" : "Save"}
+      {saved ? "Saved" : "Save"}{STAGING_STORIES && " this session"}
     </button>
   );
 });
@@ -448,6 +459,10 @@ export default function ImmersiveNuggetView({
 
   const handleTellMeMore = useCallback(async () => {
     if (!activeNugget || deepDiveLoadingRef.current) return;
+    if (STAGING_STORIES) {
+      if (isSafeUrl(activeSource?.url)) window.open(activeSource.url, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (deepDiveSessionCount >= MAX_DEEP_DIVES_PER_SESSION) {
       setDeepDiveRateLimited(true);
       return;
@@ -646,7 +661,7 @@ export default function ImmersiveNuggetView({
           )}
 
           <div className="flex gap-2 flex-wrap mb-3">
-            {isSafeUrl(activeSource?.url) && (
+            {!STAGING_STORIES && isSafeUrl(activeSource?.url) && (
               <a href={activeSource.url} target="_blank" rel="noopener noreferrer"
                 className="text-xs px-3 py-1.5 rounded-full bg-white/10 text-white/60 active:scale-95 transition-transform">
                 View Source
@@ -659,10 +674,11 @@ export default function ImmersiveNuggetView({
             >
               {deepDiveLoading ? <><Loader2 className="w-3 h-3 animate-spin" /> Thinking...</>
                 : deepDiveRateLimited ? "Limit reached"
-                : deepDiveText ? "Go deeper" : "Tell me more"}
+                : STAGING_STORIES ? "Tell me more ↗" : deepDiveText ? "Go deeper" : "Tell me more"}
             </button>
-            {activeNugget && bookmarks.signedIn && (
+            {activeNugget && (STAGING_STORIES || bookmarks.signedIn) && (
               <BookmarkButton
+                key={activeNugget.id}
                 activeNugget={activeNugget}
                 activeSource={activeSource}
                 artist={artist}

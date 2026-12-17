@@ -6,6 +6,7 @@ import { PREGEN_INVOKE_TIMEOUT_MS } from "@/lib/preGenCachePrefill";
 type AnimPhase = "hidden" | "pill" | "morphFly" | "pulsating" | "ready" | "failed";
 
 interface Props {
+  storiesStatus?: string;
   aiLoading: boolean;
   /** Wave-2 research, which continues after the first nuggets land and
    *  `aiLoading` has gone false. Keeps the logo pulsing so the user knows
@@ -84,7 +85,18 @@ function setPhaseCached(key: string, value: AnimPhase) {
   }
 }
 
-export default function MusicNerdLoadingOrchestrator({
+export default function MusicNerdLoadingOrchestrator(props: Props) {
+  if (props.storiesStatus === undefined) return <ResearchProgress {...props} />;
+  if (!props.storiesStatus) return null;
+  return (
+    <div role="status" className="flex items-center gap-2.5 rounded-full border border-white/10 bg-black/60 px-4 py-2.5">
+      <MusicNerdLogo size={18} glow={false} />
+      <span className="whitespace-nowrap text-sm font-medium text-foreground/70">{props.storiesStatus}</span>
+    </div>
+  );
+}
+
+function ResearchProgress({
   aiLoading,
   waveLoading = false,
   aiError,

@@ -21,6 +21,10 @@ import PlaybackBar from "@/components/PlaybackBar";
 import { useIsMobile } from "@/hooks/use-mobile";
 const ImmersiveNuggetView = lazy(() => import("@/components/immersive/ImmersiveNuggetView"));
 import ErrorBoundary from "@/components/ErrorBoundary";
+import { usePlaybackStories } from "@/hooks/usePlaybackStories";
+import { isSafeUrl } from "@/lib/urlSafety";
+import { STAGING_STORIES } from "@/lib/stories/reader";
+import { listenMetadata } from "@/lib/stories/listenMetadata";
 import { useAINuggets } from "@/hooks/useAINuggets";
 import { getSeedCompanion, getDemoTrackById, getDemoTrackUri } from "@/data/seedNuggets";
 import { useSpotifyToken } from "@/hooks/useSpotifyToken";
@@ -57,6 +61,7 @@ export default function Listen() {
       trackUri: getDemoTrackUri(demo, profile?.streamingService),
     };
 
+    if (STAGING_STORIES) return listenMetadata(rawTrackId);
     if (!rawTrackId?.startsWith("real%3A%3A") && !rawTrackId?.startsWith("real::")) return null;
     const decoded = decodeURIComponent(rawTrackId);
     const parts = decoded.split("::");
@@ -122,7 +127,7 @@ export default function Listen() {
       title: realTrackMeta.title,
       artist: realTrackMeta.artist,
       collaborators,
-      artistId: routeCredits.get("artistId") || "",
+      artistId: STAGING_STORIES ? routeCredits.getAll("artistId").join(",") : routeCredits.get("artistId") || "",
       albumId: "",
       album: realTrackMeta.album,
       durationSec: 300,
@@ -132,7 +137,7 @@ export default function Listen() {
   }, [realTrackMeta, trackId, urlArt, profile?.trackImages, profile?.likedTracks, profile?.artistImages, routeCredits]);
 
   // ── Playback source resolution ───────────────────────────────────────
-  const { hasSpotifyToken } = useSpotifyToken();
+  const { hasSpotifyToken, getValidToken } = useSpotifyToken();
   const [trackUri, setTrackUri] = useState<string | null>(null);
   const isAppleMusicUser = profile?.streamingService === "Apple Music";
 
@@ -244,7 +249,7 @@ export default function Listen() {
   }, [trackId]);
 
   useEffect(() => {
-    if (!track || completionCheckedRef.current) return;
+    if (STAGING_STORIES || !track || completionCheckedRef.current) return;
     completionCheckedRef.current = true;
     const key = `${track.artist}::${track.title}`;
     if (player.isTrackCompleted(key)) {
@@ -344,7 +349,7 @@ export default function Listen() {
   }, [navigateToRelated]);
 
   const handleTrackEnd = useCallback(() => {
-    if (track) player.markTrackCompleted(`${track.artist}::${track.title}`);
+    if (!STAGING_STORIES && track) player.markTrackCompleted(`${track.artist}::${track.title}`);
     isNavigatingRef.current = true;
     navigateToRelated();
   }, [navigateToRelated, track, player]);
@@ -365,7 +370,7 @@ export default function Listen() {
   }, [trackId]);
 
   useEffect(() => {
-    if (!track || !isPlaying || currentTime < 5 || listenThresholdMetRef.current) return;
+    if (STAGING_STORIES || !track || !isPlaying || currentTime < 5 || listenThresholdMetRef.current) return;
     listenThresholdMetRef.current = true;
 
     // Capture trackId at threshold time so we can verify the track
@@ -554,7 +559,18 @@ export default function Listen() {
       ? `${track.artist}, ${track.collaborators.join(", ")}`
       : track.artist
     : "";
-  const { nuggets: aiNuggets, sources: aiSources, loading: aiLoading, error: aiError, listenCount, artistSummary, fromCache: aiFromCache, waveLoading } = useAINuggets(
+  const activeCredit = isExternalListenMode ? externalPlayback : spotifyStateTrack;
+  const uri = realTrackMeta?.trackUri || trackUri;
+  const syncConflict = activeCredit?.spotifyUri && uri?.startsWith("spotify:track:") &&
+    activeCredit.spotifyUri !== uri && (isExternalListenMode || isPlaying);
+  const published = usePlaybackStories(trackId, STAGING_STORIES && track && uri && !syncConflict ? {
+    uri, artist: track.artist, title: track.title, album: track.album, artistId: track.artistId,
+    spotifyCredit: activeCredit?.spotifyUri === uri && activeCredit.artistUri ? {
+      id: activeCredit.artistUri.replace(/^spotify:artist:/, ""), name: activeCredit.artist,
+      title: activeCredit.title, album: activeCredit.album,
+    } : undefined,
+  } : null, getValidToken);
+  const legacy = useAINuggets(
     trackId,
     track?.artist || "",
     track?.title || "",
@@ -569,6 +585,9 @@ export default function Listen() {
     track?.collaborators,
     { id: track?.artistId || undefined, service: routeService, storefront: readAppleStorefront() },
   );
+
+  const { nuggets: aiNuggets, sources: aiSources, loading: aiLoading, error: aiError, listenCount,
+    artistSummary, fromCache: aiFromCache, waveLoading } = STAGING_STORIES ? published : legacy;
 
   // Log AI nugget errors for debugging
   useEffect(() => {
@@ -589,15 +608,15 @@ export default function Listen() {
   const getCompanionShortId = player.getCompanionShortId;
   // Restoring an existing QR link must not depend on whether an upload is due.
   useEffect(() => {
-    if (!companionTrackKey) return;
+    if (STAGING_STORIES || !companionTrackKey) return;
     const cachedSid = getCompanionShortId(companionTrackKey);
     if (cachedSid) {
       setShortId(cachedSid);
     }
   }, [rawTrackId, regenerateKey, companionTrackKey, getCompanionShortId]);
 
-  const companionUploadKey = track ? JSON.stringify([rawTrackId, tier, listenCount]) : "";
-  const companionSnapshot = aiNuggets.length ? JSON.stringify([aiNuggets, [...aiSources]]) : "";
+  const companionUploadKey = !STAGING_STORIES && track ? JSON.stringify([rawTrackId, tier, listenCount]) : "";
+  const companionSnapshot = !STAGING_STORIES && aiNuggets.length ? JSON.stringify([aiNuggets, [...aiSources]]) : "";
   const companionReady = useCompanionUpload(companionUploadKey, companionSnapshot, aiLoading || waveLoading, async (isCurrent, signal) => {
     if (!track) return;
     const trackKey = `${track.artist}::${track.title}`;
@@ -1068,7 +1087,11 @@ export default function Listen() {
   }, [trackUri, isExternalListenMode, play, wasTrackAlreadyLoadedAtMount]);
 
   useEffect(() => {
-    if (trackNuggets.length === 0) return;
+    if (STAGING_STORIES) {
+      setDeepDiveNugget(null);
+      setMediaOverlay(null);
+      setReadingOverlay(null);
+    } else if (!trackNuggets.length) return;
     setReopenedNuggetId(null);
 
     if (aiFromCache && currentTime > 5) {
@@ -1227,6 +1250,10 @@ export default function Listen() {
     (nugget: Nugget) => {
       const source = getSource(nugget.sourceId);
       if (!source) return;
+      if (STAGING_STORIES) {
+        if (isSafeUrl(source.url)) window.open(source.url, "_blank", "noopener,noreferrer");
+        return;
+      }
       if (source.type === "youtube") {
         pauseForOverlay();
         setMediaOverlay(source);
@@ -1265,7 +1292,7 @@ export default function Listen() {
 
   const activeNuggetPct = activeNugget
     ? nuggetPositionMap.get(activeNugget.id)
-      ?? ((activeNugget.timestampSec / (realDuration || 300)) * 100)
+      ?? (STAGING_STORIES ? null : (activeNugget.timestampSec / (realDuration || 300)) * 100)
     : null;
 
   // Dismissed markers array for PlaybackBar
@@ -1294,6 +1321,10 @@ export default function Listen() {
     );
   }
 
+  const status = STAGING_STORIES ? (
+    aiLoading ? "Loading stories" : aiError ? "Stories unavailable" :
+      aiNuggets.length ? "" : published.generating ? "Stories in progress" : "No stories yet"
+  ) : undefined;
   const effectiveDuration = realDuration > 0 ? realDuration : track.durationSec;
   const progress = (currentTime / effectiveDuration) * 100;
 
@@ -1337,13 +1368,14 @@ export default function Listen() {
               animate={{ opacity: 1 }}
               className="absolute left-1/2 -translate-x-1/2 top-14 text-xs text-muted-foreground"
             >
-              {topFocusIndex === 0 ? "Back" : "Open Companion"}
+              {topFocusIndex === 0 ? "Back" : STAGING_STORIES ? "Toggle stories" : "Open Companion"}
             </motion.p>
           )}
           <div className="flex flex-col items-center gap-1.5">
             <MusicNerdLoadingOrchestrator
+              storiesStatus={status}
               aiLoading={aiLoading}
-            waveLoading={waveLoading}
+              waveLoading={waveLoading}
               aiError={aiError}
               hasNuggets={nuggetOnScreen}
               shortId={companionReady ? shortId : null}
@@ -1358,7 +1390,7 @@ export default function Listen() {
                 }
               }}
             />
-            {!isMobile && (
+            {!STAGING_STORIES && !isMobile && (
               <button
                 onClick={() => setDevOpen((o) => !o)}
                 className="rounded-md bg-foreground/5 px-2.5 py-0.5 text-[10px] text-muted-foreground/50 hover:bg-foreground/10 hover:text-muted-foreground transition-colors"
@@ -1605,7 +1637,7 @@ export default function Listen() {
 
         {/* Dev panel */}
         <AnimatePresence>
-          {devOpen && (
+          {!STAGING_STORIES && devOpen && (
             <DevPanel
               animStyle={animStyle}
               setAnimStyle={setAnimStyle}
@@ -1660,7 +1692,7 @@ export default function Listen() {
         {/* Overlays (lazy-loaded — only fetched when opened) */}
         <Suspense fallback={null}>
           <AnimatePresence>
-            {mediaOverlay && (
+            {mediaOverlay && (!STAGING_STORIES || aiSources.has(mediaOverlay.id)) && (
               <MediaOverlay
                 source={mediaOverlay}
                 onClose={() => { setMediaOverlay(null); resumeWithFade(); }}
@@ -1670,7 +1702,7 @@ export default function Listen() {
         </Suspense>
         <Suspense fallback={null}>
           <AnimatePresence>
-            {readingOverlay && (
+            {readingOverlay && (!STAGING_STORIES || aiSources.has(readingOverlay.id)) && (
               <ReadingOverlay
                 source={readingOverlay}
                 onClose={() => setReadingOverlay(null)}
@@ -1680,7 +1712,7 @@ export default function Listen() {
         </Suspense>
         <Suspense fallback={null}>
           <AnimatePresence>
-            {deepDiveNugget && (
+            {deepDiveNugget && (!STAGING_STORIES || aiSources.has(deepDiveNugget.sourceId)) && (
               <ErrorBoundary fallback={
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
                   <div className="apple-glass rounded-2xl p-6 text-center max-w-sm mx-4">
@@ -1712,6 +1744,7 @@ export default function Listen() {
         {isMobile && track && (
           <Suspense fallback={null}>
             <ImmersiveNuggetView
+              key={STAGING_STORIES ? trackId : undefined}
               nuggets={trackNuggetsWithDevInjection}
               sources={aiSources}
               coverArtUrl={effectiveCoverArt}
@@ -1734,6 +1767,7 @@ export default function Listen() {
       {isMobile && track && (
         <div className="fixed top-3 right-3 z-[60]" style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}>
           <MusicNerdLoadingOrchestrator
+            storiesStatus={status}
             aiLoading={aiLoading}
             waveLoading={waveLoading}
             aiError={aiError}

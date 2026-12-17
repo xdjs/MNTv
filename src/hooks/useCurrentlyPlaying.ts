@@ -7,6 +7,7 @@ export interface ExternalTrack {
   album: string;
   albumArtUrl: string;
   spotifyUri: string;
+  artistUri?: string;
   isPlaying: boolean;
   progressMs: number;
   durationMs: number;
@@ -89,6 +90,7 @@ export function useCurrentlyPlaying({ suppressPolling, ownDeviceId }: Options = 
         album: track.album?.name || "",
         albumArtUrl: track.album?.images?.[0]?.url || "",
         spotifyUri: track.uri || "",
+        artistUri: track.artists?.length === 1 ? track.artists[0].uri : undefined,
         isPlaying: data.is_playing ?? false,
         progressMs: data.progress_ms ?? 0,
         durationMs: track.duration_ms ?? 0,

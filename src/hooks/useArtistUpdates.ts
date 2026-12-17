@@ -1,3 +1,4 @@
+import { readArtistUpdates, STAGING_STORIES } from "@/lib/stories/reader";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import type { FactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -222,13 +223,20 @@ export function useArtistUpdates(
     setLoading(true);
 
     let cancelled = false;
+    const controller = new AbortController();
 
     async function fetchOne(artist: string): Promise<void> {
       const artistId = artistIds[artist];
       const key = `${apple}::${storefront}::${artist}::${artistId ?? ""}::${tier}`;
-      if (inFlightRef.current.has(key)) return;
+      if (!STAGING_STORIES && inFlightRef.current.has(key)) return;
       inFlightRef.current.add(key);
       try {
+        if (STAGING_STORIES) {
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
+          const updates = await readArtistUpdates(artist, artistId, apple, signal);
+          if (!cancelled) setGroups(prev => prev.map(g => g.artistName === artist ? { ...g, updates } : g));
+          return;
+        }
         // Hard timeout. Without it, a hung edge function (Gemini
         // cold-start, Exa rate limit) pins the global "Loading
         // artist updates" pill on screen indefinitely. Allow the 50s
@@ -277,6 +285,7 @@ export function useArtistUpdates(
           prev.map((g) => (g.artistName === artist ? { ...g, updates } : g)),
         );
       } catch (e) {
+        if (cancelled) return;
         if (import.meta.env.DEV) {
           console.warn(`[artist-updates] ${artist} threw:`, e);
         }
@@ -307,6 +316,7 @@ export function useArtistUpdates(
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
     // Content-keyed (not identity): `topArtistsSig` is a stable string
     // of the sliced artist names. useUserProfile re-issues new array
