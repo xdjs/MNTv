@@ -70,8 +70,8 @@ export default function NativeHome() {
     navigate(buildListenRoute({ ...t, streamingService: service }));
 
   const playSong = (song: Parameters<typeof listen>[0]) => {
-    // Explicitly tapping a song resumes it. Opening the current story alone
-    // never changes the listener's pause state.
+    // Tapping a song or its "The story" card resumes it when paused. The
+    // floating player opens the story without changing the pause state.
     if (music.nowPlaying?.isPaused && music.nowPlaying.uri === song.uri) music.toggle();
     listen(song);
   };
@@ -203,7 +203,7 @@ export default function NativeHome() {
             </h2>
             <button
               onClick={() =>
-                listen({
+                playSong({
                   artist: music.nowPlaying.artist,
                   title: music.nowPlaying.title,
                   album: music.nowPlaying.album,
