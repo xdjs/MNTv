@@ -150,3 +150,24 @@ it("rejects an unexpected artist while waiting for publication", async () => {
   expect(display).toHaveBeenLastCalledWith(null);
   expect(queue).not.toHaveBeenCalled();
 });
+
+it("shows the first story while the job is still running, then adds later ones behind it", async () => {
+  const later = { ...story, id: "22222222-aaaa-4000-8000-222222222222", headline: "Later" };
+  // The API lists newest first, so the later story arrives ahead of the one already on screen.
+  const { display, follow, fetch } = await fixture(page(true), page(true, [story]), page(true, [story]), page(false, [later, story]));
+  const done = follow();
+  await vi.advanceTimersByTimeAsync(15000);
+  await done;
+  const shown = display.mock.calls.map(([feed]) => [feed?.generating, feed?.stories.map(s => s.headline)]);
+  expect(shown).toEqual([[true, ["Headline"]], [false, ["Headline", "Later"]]]);
+  expect(fetch).toHaveBeenCalledTimes(5);
+});
+
+it("keeps a first story on screen when the rest never arrive", async () => {
+  const { display, follow } = await fixture(page(true), ...Array.from({ length: 30 }, () => page(true, [story])));
+  const done = follow();
+  await vi.advanceTimersByTimeAsync(300000);
+  await done;
+  expect(display).toHaveBeenCalledTimes(1);
+  expect(display.mock.calls[0][0]?.stories).toHaveLength(1);
+});
