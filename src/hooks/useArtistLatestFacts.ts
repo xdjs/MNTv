@@ -6,6 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { ArtistUpdate } from "@/hooks/useArtistUpdates";
 import { readAppleStorefront } from "@/lib/appleStorefront";
 import { isReadableUpdate } from "@/lib/artistUpdateKind";
+import { useStoriesEnvironment } from "./useStoriesEnvironment";
 
 /**
  * Fetches the `ArtistUpdate[]` for a single artist. Hits the same
@@ -35,7 +36,8 @@ export function useArtistLatestFacts(
   const storefront = service === "apple" ? readAppleStorefront() : "";
   const [updates, setUpdates] = useState<ArtistUpdate[]>([]);
   const [loading, setLoading] = useState(false);
-  const identity = JSON.stringify([artistName, artistId, service]);
+  const environment = useStoriesEnvironment();
+  const identity = JSON.stringify([artistName, artistId, service, environment]);
   const [loadedFor, setLoadedFor] = useState("");
 
   useEffect(() => {

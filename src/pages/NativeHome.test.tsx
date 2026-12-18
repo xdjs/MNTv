@@ -12,6 +12,8 @@ const start = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("@/lib/ensureSupabaseSession", () => ({ ensureSupabaseSession: start }));
 vi.mock("@/lib/stories/reader", () => ({ STAGING_STORIES: true }));
+const build = vi.hoisted(() => ({ internal: false }));
+vi.mock("@/lib/stories/buildKind", () => ({ PUBLIC_BUILD: false, get INTERNAL_BUILD() { return build.internal; } }));
 vi.mock("@/lib/native/spotifyRemote", () => ({ isNativeApp: () => true }));
 vi.mock("@/lib/native/useMusicNerdPhoto", () => ({ useMusicNerdPhoto: () => ({ url: null }) }));
 vi.mock("@/components/SearchOverlay", () => ({ default: () => null }));
@@ -43,6 +45,7 @@ afterEach(() => {
   sessionStorage.clear();
   auth.session = {};
   start.mockClear();
+  build.internal = false;
 });
 
 it("keeps the original welcome and service picker, then uses the same service in Home and Listen", async () => {
@@ -94,4 +97,19 @@ it("returns to Welcome when a guest signs in from Profile and later logs out", a
   expect(logout).toHaveBeenCalledOnce();
   expect(sessionStorage.getItem("mntv.loginSkipped")).toBeNull();
   expect(await screen.findByText("Not now", {}, { timeout: 2000 })).toBeInTheDocument();
+});
+
+it("offers the API switch in Profile in the internal build only", async () => {
+  setSkippedLogin(true);
+  saveChosenService("Spotify");
+  renderHome();
+  await tap(/^Profile$/);
+  expect(screen.getByText("Music plays in")).toBeVisible();
+  expect(screen.queryByText("API environment")).toBeNull();
+  cleanup();
+
+  build.internal = true;
+  renderHome();
+  await tap(/^Profile$/);
+  expect(screen.getByText("Staging · musicnerd-api-staging.vercel.app")).toBeVisible();
 });

@@ -49,8 +49,10 @@ A general rollout needs persistent provider-to-artist and recording/release link
 ## iPhone app with the shared reader
 
 Use one iPhone app for Home, playback and Stories. Run `npm ci` with
-Node 24 and the public TV client settings, then `npm run ios:stories` to
-select the staging reader. Build the App scheme and update **MNTV** in
+Node 24 and the public TV client settings, then `npm run ios:internal`
+for an internal TestFlight archive with the server switch described
+below. `npm run ios:stories` still makes a build fixed to the staging
+reader, with no switch. Build the App scheme and update **MNTV** in
 place. Keep the original bundle ID `net.musicnerd.mntv.prototype`, the
 `capacitor://localhost` sign-in origin and the Spotify callback
 `mntv-proto://spotify-callback`. The temporary MNTV Stories app is retired.
@@ -100,9 +102,84 @@ The shared reader uses a single story feed. Saves in this build are local
 to the review session. The app uses the existing TV session for protected
 routes and keeps the music service on the phone. Staging defaults to
 reading existing stories. Research still requires the explicit settings
-above. A TestFlight upload does not deploy server code. Use the separate
+above and only ever runs against staging. A TestFlight upload does not
+deploy server code. Use the separate
 production build and approval process for a public web release.
 
+## Internal build and the server switch
+
+There are three kinds of build. `src/lib/stories/buildKind.ts` decides at
+compile time, so code for one kind is absent from the others.
+
+| Build | Command | Stories reader | Server switch |
+| --- | --- | --- | --- |
+| Public | `npm run build`, including the Vercel production target | Compiled out. The existing TV story pipeline runs. | Compiled out |
+| Staging or preview | Vercel staging and preview targets, `--mode staging`, `npm run ios:stories` | Staging API only | Compiled out |
+| Internal | `npm run ios:internal` (`vite build --mode internal`) | Staging or production API | In Profile |
+
+The internal build is an explicit Vite mode. It does not depend on a
+debug flag, and its reader only turns on at a localhost origin such as
+the app's `capacitor://localhost`. Put its public client settings in
+`.env.internal` or `.env`. It keeps the bundle ID, version and signing of
+the one MNTV app.
+
+Open **Profile** in an internal build to find **API environment**. It
+names the current API and its host, and offers **Staging** and
+**Production**. The choice is kept in `localStorage` under
+`mntv:stories-environment` and survives a restart. A first launch starts
+on staging, the same as the earlier fixed build, because the reviewed
+recordings and the research trial live there.
+
+| | Staging | Production |
+| --- | --- | --- |
+| Artist lookup and Stories reads | `https://musicnerd-api-staging.vercel.app` | `https://api.musicnerd.net` |
+| Article, image and source links | From the staging reply | From the production reply |
+| Research request | TV `artist-coverage` relay, under the trial controls above | Off. The app never calls the relay. |
+
+Both APIs are read with the same public GET routes. The app holds no
+Music Nerd key, database credential or database connection for either.
+TV sign-in, the TV Supabase project, music playback and the profile
+photo do not change with the switch. Analytics stay off in this build.
+
+Switching does all of the following at once.
+
+1. Requests still on their way to the previous API are cancelled. A reply
+   that arrives anyway is discarded by the reader.
+2. Every reader screen clears its cards, links and saved state, then reads
+   again. This covers the player, the artist page and the Home rail.
+3. The artist is looked up again by provider ID. A Music Nerd artist ID
+   from one API is never sent to the other, and a pending refresh for the
+   old ID fails instead of running.
+4. Session saves are stored per API. Research already asked for is
+   remembered per API.
+
+Production is read-only in this build. The deployed `artist-coverage`
+function reaches the staging API only, so there is no production
+research route to call. The player shows **Automatic research is off**
+for a production gap. Starting production research needs its own
+server-side relay with a production key, an artist allowlist and
+separate approval. Do not point the staging relay at production.
+
+`npm run build` and `npm run ios:internal` finish with
+`scripts/release/inspectBundle.mjs`. A public bundle fails if it contains
+the staging API host, the staging TV host or any part of the switch. An
+internal bundle fails if the switch or the staging API is missing, so a
+public build cannot be archived as internal by mistake. After archiving,
+run `node scripts/release/inspectBundle.mjs <App.app>/public internal` on
+the archive's `public` folder. For a public archive leave out `internal`.
+
+Check the following on a phone with an internal build.
+
+1. Profile shows the API environment. Switch in both directions during
+   playback. The card, source link, save and expansion from the previous
+   API disappear together and the new read matches the current song.
+2. Switch while a read is in flight on a slow connection. Nothing from
+   the previous API appears afterwards.
+3. Quit and reopen the app. The chosen API is still selected.
+4. On production, play a song with no story. The app shows that research
+   is off and the staging relay receives no request.
+5. Install a public build over it. Profile has no API environment and the
+   app uses the existing TV pipeline.
 
 ## Additional listening checks
 

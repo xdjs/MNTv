@@ -1,5 +1,6 @@
 import StoryResearchStatus from "@/components/StoryResearchStatus";
 import { STAGING_STORIES } from "@/lib/stories/reader";
+import { savedStoryKey } from "@/lib/stories/savedStoryKey";
 import { ensureSupabaseSession } from "@/lib/ensureSupabaseSession";
 import { hasFactEvidence } from "../../../supabase/functions/_shared/hasFactEvidence";
 import { memo, useState, useEffect, useRef, useCallback } from "react";
@@ -72,7 +73,7 @@ const BookmarkButton = memo(function BookmarkButton({
 }) {
   // Keep only the ID in this tab. The legacy bookmark endpoint persists a
   // copy and cannot represent withdrawal of a published Music Nerd story.
-  const key = "mntv:saved:" + activeNugget.id;
+  const key = savedStoryKey(activeNugget.id);
   const [localSave, setLocalSave] = useState(() => STAGING_STORIES && sessionStorage.getItem(key) === "1");
   const saved = STAGING_STORIES ? localSave : isBookmarked(
     activeNugget.headline || activeNugget.text,

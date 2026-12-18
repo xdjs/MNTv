@@ -6,16 +6,20 @@ import { followEmptyFeed } from "@/lib/stories/followEmptyFeed";
 import { requestArtistCoverage } from "@/lib/stories/requestArtistCoverage";
 import { STAGING_STORIES, readStories, storySource, type StoryFeed } from "@/lib/stories/reader";
 import { watchStoryRead } from "@/lib/stories/watchStoryRead";
+import { useStoriesEnvironment } from "./useStoriesEnvironment";
 import type { Nugget, Source } from "@/mock/types";
 
 type Snapshot = { key: string; feed: StoryFeed | null | undefined };
 
 export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
   getSpotifyToken: () => Promise<string | null>, playing = false) {
-  const attempted = useRef(new Set<string>());
+  const environment = useStoriesEnvironment();
+  const attempted = useRef({ staging: new Set<string>(), production: new Set<string>() });
+  // Research goes through the staging relay. A production read never asks.
   const enabled = import.meta.env.VITE_AUTO_ARTIST_STORIES === "true" &&
-    import.meta.env.MNTV_BUILD_TARGET !== "production" && STAGING_STORIES;
-  const key = input ? JSON.stringify(input) : "";
+    import.meta.env.MNTV_BUILD_TARGET !== "production" && STAGING_STORIES && environment === "staging";
+  // The API is part of the identity, so a switch starts over like a new song.
+  const key = input ? JSON.stringify([input, environment]) : "";
   // Once a submission starts, pausing must not abort the acknowledgement.
   // Switching recordings and hiding the page still cancel the observer.
   const [startedKey, setStartedKey] = useState<string>();
@@ -27,7 +31,8 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
       setSnapshot(undefined);
       return;
     }
-    const track: PlayingTrack = JSON.parse(key);
+    const [track]: [PlayingTrack] = JSON.parse(key);
+    const asked = attempted.current[environment];
     return watchStoryRead<StoryFeed>(async signal => {
       const request = await playbackRequest(track, signal, getSpotifyToken);
       if (!request || signal.aborted) return { stories: [], generating: false, unmatched: true };
@@ -45,11 +50,11 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
       });
       publish(feed);
       if (feed?.gap && signal) {
-        if (submit && !feed.generating && !attempted.current.has(feed.gap.artistId)) setStartedKey(key);
-        void followEmptyFeed(feed, signal, publish, attempted.current, submit);
+        if (submit && !feed.generating && !asked.has(feed.gap.artistId)) setStartedKey(key);
+        void followEmptyFeed(feed, signal, publish, asked, submit);
       }
     });
-  }, [key, getSpotifyToken, submit]);
+  }, [key, environment, getSpotifyToken, submit]);
 
   // Effects run after paint. Suppress old cards, source links and errors
   // synchronously while a different recording is being resolved.

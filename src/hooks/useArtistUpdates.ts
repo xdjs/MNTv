@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { readAppleStorefront } from "@/lib/appleStorefront";
 import type { UserProfile } from "@/mock/types";
+import { useStoriesEnvironment } from "./useStoriesEnvironment";
 
 /**
  * One item for the "Your artists, lately" row on Browse.
@@ -138,6 +139,8 @@ export interface UseArtistUpdatesResult {
   readyCount: number;
 }
 
+const NO_GROUPS: ArtistUpdateGroup[] = [];
+
 /**
  * Fan-out fetch for the user's top artists. Each artist resolves to an
  * array of up to 3 updates (one release card + two fact nuggets). The
@@ -158,6 +161,9 @@ export function useArtistUpdates(
   }: UseArtistUpdatesOptions,
 ): UseArtistUpdatesResult {
   const [groups, setGroups] = useState<ArtistUpdateGroup[]>([]);
+  // Rows read from one Music Nerd API are never shown under the other.
+  const environment = useStoriesEnvironment();
+  const [readFrom, setReadFrom] = useState(environment);
   const [loading, setLoading] = useState(false);
   const [readyCount, setReadyCount] = useState(0);
   // Scoped per `(artist, tier)` so switching tiers re-fetches but a
@@ -219,6 +225,7 @@ export function useArtistUpdates(
   const topArtistsSig = JSON.stringify(rotatedArtists.map((name) => [name, artistIds[name]]));
 
   useEffect(() => {
+    setReadFrom(environment);
     if (!rotatedArtists.length || STAGING_STORIES && document.hidden) {
       setLoading(false);
       setGroups([]);
@@ -336,18 +343,19 @@ export function useArtistUpdates(
     // as deps wedged the hook (see block comment above `topArtistsSig`).
     // `tier` / `maxArtists` / `maxConcurrent` are primitives — safe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topArtistsSig, tier, maxArtists, maxConcurrent, apple, storefront, refresh]);
+  }, [topArtistsSig, tier, maxArtists, maxConcurrent, apple, storefront, refresh, environment]);
 
+  const current = readFrom === environment ? groups : NO_GROUPS;
   const allUpdates = useMemo(
-    () => groups.flatMap((g) => g.updates ?? []),
-    [groups],
+    () => current.flatMap((g) => g.updates ?? []),
+    [current],
   );
 
   return {
-    groups,
+    groups: current,
     allUpdates,
     loading,
-    totalCount: groups.length,
+    totalCount: current.length,
     readyCount,
   };
 }

@@ -17,6 +17,8 @@ import type { UserProfile } from "@/mock/types";
 import { useNativeSession } from "@/lib/native/useNativeSession";
 import { buildListenRoute } from "@/lib/listenRoute";
 import { STAGING_STORIES } from "@/lib/stories/reader";
+import { INTERNAL_BUILD } from "@/lib/stories/buildKind";
+import ServerSwitch from "@/components/native/ServerSwitch";
 import { stagingTracks } from "@/lib/stories/stagingCatalog";
 import { DEMO_TRACKS, getDemoTrackUri } from "@/data/seedNuggets";
 import SearchOverlay from "@/components/SearchOverlay";
@@ -367,6 +369,8 @@ export default function NativeHome() {
                   </button>
                 ))}
               </div>
+
+              {INTERNAL_BUILD && STAGING_STORIES && <ServerSwitch />}
 
               {musicNerd.authenticated && (
                 <button

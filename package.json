@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/release/writeBuildInfo.mjs && vite build",
+    "build": "node scripts/release/writeBuildInfo.mjs && vite build && node scripts/release/inspectBundle.mjs dist",
     "ios:stories": "vite build --mode staging && cap sync ios",
+    "ios:internal": "vite build --mode internal && node scripts/release/inspectBundle.mjs dist internal && cap sync ios",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "preview": "vite preview",

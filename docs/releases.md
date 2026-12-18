@@ -52,7 +52,10 @@ becomes Ready; failed smoke checks can leave a bad staging site but block produc
 ## Configuration
 
 - Vercel project: `musicnerd/mntv`; production branch: `main`; system environment variables enabled.
-- Build command: unset or `npm run build`; Node.js 24 (matching `.nvmrc`).
+- Build command: unset or `npm run build`; Node.js 24 (matching `.nvmrc`). The command ends with
+  `scripts/release/inspectBundle.mjs`, which fails a production or local build that contains the
+  staging Music Nerd API host, the staging TV host or the internal server switch. Staging and
+  preview targets may contain the staging hosts but never the switch.
 - Auto-assign Custom Production Domains: **disabled**.
 - `vercel.json` disables Git auto-deployment for `main`; other branches retain previews.
 - Custom environment `staging`: no branch matcher, only `staging.mntv.musicnerd.net` attached.
@@ -104,6 +107,15 @@ at SHA `c184b9c7c182a1b8fd5848294a3bc08d3e2cfeac`. The legacy staging branch was
 in the pushed annotated tag `archive/staging-2026-09-28`, which resolves to that SHA. The remote
 `staging` branch was retired on September 28, 2026, after the new staging pipeline was verified.
 Do not recreate it for routine development or delete unrelated feature or backup branches.
+
+## iPhone builds
+
+TestFlight is independent of this pipeline. `npm run ios:internal` builds the internal archive
+with the Stories server switch and checks the bundle before syncing it into the iOS project.
+A public iPhone build uses `npm run build` followed by `npx cap sync ios`, and is production-only.
+See [current-stories.md](current-stories.md#internal-build-and-the-server-switch). Keep bundle ID
+`net.musicnerd.mntv.prototype` and version 1.0. Archiving, uploading and distributing need
+explicit authorization.
 
 ## Local verification
 
