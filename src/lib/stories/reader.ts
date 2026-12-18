@@ -58,7 +58,10 @@ export type StoryFeed = {
   research?: "starting" | "failed" | "finished" | "disabled";
   limited?: boolean;
   delayed?: boolean;
+  /** The app could not confirm which recording is playing. */
   unmatched?: boolean;
+  /** The recording is known, but Music Nerd has no single artist for its credit. */
+  missing?: boolean;
   gap?: { artistId: string; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
 };
 const empty: StoryFeed = { stories: [], generating: false };
@@ -104,7 +107,8 @@ async function resolveArtist(api: StoriesApi, { provider, id, name }: ArtistCred
 export async function readStories(request: StoryRequest, signal: AbortSignal): Promise<StoryFeed> {
   const api = storiesApi();
   const artistId = await resolveArtist(api, request.credit, signal);
-  if (!artistId || signal.aborted) return empty;
+  if (signal.aborted) return empty;
+  if (!artistId) return { ...empty, missing: true };
   const query = new URLSearchParams();
   for (const key of ["track", "album"] as const) {
     const value = request[key]?.trim();

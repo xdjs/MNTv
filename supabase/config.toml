@@ -50,6 +50,9 @@ verify_jwt = false
 [functions.spotify-search]
 verify_jwt = false
 
+[functions.spotify-recording]
+verify_jwt = false
+
 [functions.youtube-search]
 verify_jwt = false
 

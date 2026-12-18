@@ -2,6 +2,7 @@ import { z } from "zod";
 import { readAppleStorefront } from "@/lib/appleStorefront";
 import { sameLabel, type StoryRequest } from "./reader";
 import { appleRecordingCredit, stagingTracks } from "./stagingCatalog";
+import { spotifyRecordingArtist } from "./spotifyRecordingArtist";
 
 export interface PlayingTrack {
   uri: string;
@@ -73,10 +74,17 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
   if (!item || signal.aborted || !matches(input, item.name, item.title, item.album)) return;
   if (input.artistId && input.artistId !== item.id) return;
   if (!apple && !spotifyId.test(item.id)) return;
+  const isrc = "isrc" in item ? item.isrc : undefined;
+  const reviewedCredit = apple ? appleRecordingCredit(id, item.id, isrc) : undefined;
+  // Any other Apple Music song: the artist credited on the same recording on Spotify.
+  const found = apple && !reviewedCredit && isrc ? await spotifyRecordingArtist(isrc, signal) : undefined;
+  if (signal.aborted) return;
   const credit = apple
-    ? appleRecordingCredit(id, item.id, "isrc" in item ? item.isrc : undefined)
+    ? reviewedCredit ?? (found && spotifyId.test(found.id) ? { provider: "spotify" as const, id: found.id, name: found.name } : undefined)
     : { provider: "spotify" as const, id: item.id, name: item.name };
   if (!credit || !sameLabel(credit.name, item.name)) return;
+  // Apple adds these to the album name. Music Nerd's album titles have neither.
+  if (found) return { credit, track: item.title, album: item.album.replace(/ - (Single|EP)$/, "") };
   // App Remote gives one primary artist, not the full credits. For a song
   // outside the reviewed examples, use only that artist's public feed. No
   // track query also keeps this read out of automatic research.
