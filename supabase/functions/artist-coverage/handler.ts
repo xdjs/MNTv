@@ -11,17 +11,19 @@ const headers = {
   "Cache-Control": "no-store",
 };
 
-// The staging deployment doesn't get the production scheduler. Each call
+// Start the job now. Staging has no scheduler, and production's runs once a
+// minute, which left a listener waiting a minute for nothing. Each call
 // claims at most one Stories phase for this artist. Only the listener that
 // queued a new job may drive it. Never retry a lost or unsuccessful response.
 async function runStoryPhases(
+  origin: string,
   artistId: string,
   jobId: string,
   send: typeof fetch,
 ) {
   try {
     for (let phase = 0; phase < 2; phase++) {
-      const response = await send(stage + "/api/research/advance", {
+      const response = await send(origin + "/api/research/advance", {
         method: "POST",
         credentials: "omit",
         redirect: "error",
@@ -31,7 +33,7 @@ async function runStoryPhases(
       });
       if (response.status !== 200) {
         console.warn(
-          "Staging Stories worker rejected request",
+          "Stories worker rejected request",
           response.status,
         );
         return;
@@ -46,14 +48,14 @@ async function runStoryPhases(
         !result.progress.trim() ||
         result.progress.startsWith("failed:")
       ) {
-        console.warn("Staging Stories worker did not confirm progress");
+        console.warn("Stories worker did not confirm progress");
         return;
       }
       if (result.done) return;
     }
-    console.warn("Staging Stories worker still pending after two phases");
+    console.warn("Stories worker still pending after two phases");
   } catch {
-    console.warn("Staging Stories worker unavailable");
+    console.warn("Stories worker unavailable");
   }
 }
 
@@ -146,8 +148,7 @@ export async function coverage(
       typeof alreadyRunning !== "boolean"
     ) return reply(503);
     if (alreadyRunning) return reply(200, "busy");
-    // Production has its own scheduler. Only staging needs the job driven.
-    if (origin === stage) waitUntil(runStoryPhases(id, jobId, send));
+    waitUntil(runStoryPhases(origin, id, jobId, send));
     return reply(202, "queued");
   } catch {
     return reply(503);

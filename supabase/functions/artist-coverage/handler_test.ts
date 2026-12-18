@@ -144,16 +144,22 @@ Deno.test("research is on for every artist by default, and a switch or a list ca
   if (listed.data.outcome !== "disabled" || listed.requests.length) throw Error("List failed");
 });
 
-Deno.test("a production request goes to the production API with its own key and leaves the work to its scheduler", async () => {
-  const live = "https://api.musicnerd.net/api/artist/" + artistId + "/stories";
+Deno.test("a production request goes to the production API with its own key and starts the work there straight away", async () => {
+  const api = "https://api.musicnerd.net";
+  const live = api + "/api/artist/" + artistId + "/stories";
   const { requests, data, status, tasks } = await run([
     Response.json(session),
     Response.json(empty),
     Response.json({ status: "ok", jobId, alreadyRunning: false }, { status: 202 }),
+    Response.json(slice),
+    Response.json({ ...slice, done: true }),
   ], { artistId, environment: "production" }, undefined);
-  if (status !== 202 || data.outcome !== "queued" || tasks !== 0) throw Error("Unexpected outcome");
-  if (requests.length !== 3 || requests[1].url !== live || requests[2].url !== live) throw Error("Wrong API");
+  if (status !== 202 || data.outcome !== "queued" || tasks !== 1) throw Error("Unexpected outcome");
+  if (requests.length !== 5 || requests[1].url !== live || requests[2].url !== live) throw Error("Wrong API");
   if (requests[2].headers.get("x-api-key") !== "live-key") throw Error("Wrong key");
+  for (const step of requests.slice(3)) {
+    if (step.url !== api + "/api/research/advance" || step.headers.has("x-api-key")) throw Error("Unsafe worker request");
+  }
   if (requests.some((r) => r.url.includes("staging"))) throw Error("Reached staging");
 });
 
