@@ -25,6 +25,7 @@ export class AppRemotePlaybackEngine implements PlaybackEngine {
   readonly service = "spotify" as const;
   readonly deviceId = null;
   private _ready = false;
+  private disposed = false;
   private lastUri: string | null = null;
   private state: RemotePlayerState | null = null;
   private stateListeners = new Set<(s: PlaybackState) => void>();
@@ -41,16 +42,24 @@ export class AppRemotePlaybackEngine implements PlaybackEngine {
   get ready() { return this._ready; }
 
   async init(): Promise<void> {
-    this.handles.push(await SpotifyRemote.addListener("playerState", (s) => this.onRemoteState(s)));
+    const handle = await SpotifyRemote.addListener("playerState", s => {
+      if (!this.disposed) this.onRemoteState(s);
+    });
+    if (this.disposed) return handle.remove();
+    this.handles.push(handle);
     await configureSpotifyRemote();
+    if (this.disposed) return;
     const snap = await SpotifyRemote.getState();
-    if (snap.state) this.onRemoteState(snap.state);
+    if (this.disposed) return;
+    if (!this.state && snap.state) this.onRemoteState(snap.state);
     this._ready = true;
     this.ticker = setInterval(() => this.emit(), 500);
     this.opts.onReady?.();
   }
 
   cleanup(): void {
+    this.disposed = true;
+    this._ready = false;
     this.handles.forEach((h) => h.remove());
     this.handles = [];
     if (this.ticker) clearInterval(this.ticker);
@@ -66,11 +75,13 @@ export class AppRemotePlaybackEngine implements PlaybackEngine {
     this.pending = { uri: trackUri, at: Date.now() };
     try {
       const res = await SpotifyRemote.play({ uri: trackUri });
+      if (this.disposed || this.lastUri !== trackUri) return;
       if (res.notInstalled) {
         this.pending = null;
         this.opts.onNotInstalled?.();
       }
     } catch (err) {
+      if (this.disposed || this.lastUri !== trackUri) return;
       // Most likely a Free account: Spotify won't play a single song on demand.
       console.warn("[AppRemote] play failed, opening in Spotify:", err);
       this.pending = null;
@@ -123,6 +134,7 @@ export class AppRemotePlaybackEngine implements PlaybackEngine {
       this.opts.onSpotifyStateTrack?.({
         title: s.title,
         artist: s.artist,
+        appRemoteArtistUri: s.artistUri,
         album: s.album,
         albumArtUrl: s.albumArt ?? "",
         spotifyUri: s.uri,

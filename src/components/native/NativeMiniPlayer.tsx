@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import MiniPlayer from "./FloatingPlayer";
 import { buildListenRoute } from "@/lib/listenRoute";
-import { useChosenService, useNativeMusic } from "@/lib/native/useNativeMusic";
+import { useChosenService, useNativeMusic, type NativeService } from "@/lib/native/useNativeMusic";
 import { usePlayerGateOpen } from "@/lib/native/playerGate";
 
 /**
@@ -12,11 +12,18 @@ import { usePlayerGateOpen } from "@/lib/native/playerGate";
  * started, so whatever is playing shows here. Tap it to open that song's stories.
  */
 export default function NativeMiniPlayer() {
-  const navigate = useNavigate();
   const { pathname } = useLocation();
   const service = useChosenService();
-  const { nowPlaying: state, toggle, seek, next } = useNativeMusic(service);
   const gateOpen = usePlayerGateOpen();
+  // Unmount the old controls at the route change. An animated exit here
+  // leaves a second, tappable Play button over the story player's controls.
+  if (!gateOpen || !service || pathname.startsWith("/listen/")) return null;
+  return <ActivePlayer key={service} service={service} />;
+}
+
+function ActivePlayer({ service }: { service: NativeService }) {
+  const navigate = useNavigate();
+  const { nowPlaying: state, toggle, seek, next } = useNativeMusic(service);
   const [, tick] = useState(0);
 
   // Advance the progress line between the music app's state updates.
@@ -26,7 +33,6 @@ export default function NativeMiniPlayer() {
     return () => clearInterval(id);
   }, [state]);
 
-  const hidden = !gateOpen || pathname.startsWith("/listen/") || !state || !service;
   const durationS = state ? state.durationMs / 1000 : 0;
   const positionMs = state
     ? Math.min(state.durationMs, state.positionMs + (state.isPaused ? 0 : Date.now() - state.receivedAt))
@@ -35,7 +41,7 @@ export default function NativeMiniPlayer() {
 
   return (
     <AnimatePresence>
-      {!hidden && state && (
+      {state && (
         <motion.div
           initial={{ y: 80, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
@@ -57,7 +63,7 @@ export default function NativeMiniPlayer() {
             onOpen={() => navigate(buildListenRoute({
               artist: state.artist, title: state.title, album: state.album, uri: state.uri,
               art: state.albumArt?.startsWith("data:") ? undefined : state.albumArt,
-              streamingService: service ?? "Spotify",
+              streamingService: service,
             }))}
           />
         </motion.div>

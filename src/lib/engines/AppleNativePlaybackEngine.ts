@@ -25,6 +25,7 @@ export class AppleNativePlaybackEngine implements PlaybackEngine {
   readonly service = "apple-music" as const;
   readonly deviceId = null;
   private _ready = false;
+  private disposed = false;
   private lastUri: string | null = null;
   private state: ApplePlayerState | null = null;
   private stateListeners = new Set<(s: PlaybackState) => void>();
@@ -36,17 +37,25 @@ export class AppleNativePlaybackEngine implements PlaybackEngine {
   get ready() { return this._ready; }
 
   async init(): Promise<void> {
-    this.handles.push(await AppleMusic.addListener("playerState", (s) => this.onNativeState(s)));
+    const handle = await AppleMusic.addListener("playerState", s => {
+      if (!this.disposed) this.onNativeState(s);
+    });
+    if (this.disposed) return handle.remove();
+    this.handles.push(handle);
     const status = await AppleMusic.getStatus();
+    if (this.disposed) return;
     rememberAppleStorefront(status);
-    const snap = await AppleMusic.getState();
-    if (snap.state) this.onNativeState(snap.state);
+    const snap = status.status === "authorized" ? await AppleMusic.getState() : undefined;
+    if (this.disposed) return;
+    if (!this.state && snap?.state) this.onNativeState(snap.state);
     this._ready = true;
     this.ticker = setInterval(() => this.emit(), 500);
     this.opts.onReady?.();
   }
 
   cleanup(): void {
+    this.disposed = true;
+    this._ready = false;
     this.handles.forEach((h) => h.remove());
     this.handles = [];
     if (this.ticker) clearInterval(this.ticker);
@@ -58,7 +67,9 @@ export class AppleNativePlaybackEngine implements PlaybackEngine {
     this.lastUri = trackUri;
     if (this.state?.uri === trackUri) return;   // already playing: don't restart
     let status = await AppleMusic.getStatus();
+    if (this.disposed || this.lastUri !== trackUri) return;
     if (status.status !== "authorized") status = await AppleMusic.authorize();
+    if (this.disposed || this.lastUri !== trackUri) return;
     rememberAppleStorefront(status);
     if (status.status !== "authorized") { this.opts.onCannotPlay?.("permission"); return; }
     if (!status.canPlay) { this.opts.onCannotPlay?.("subscription"); return; }

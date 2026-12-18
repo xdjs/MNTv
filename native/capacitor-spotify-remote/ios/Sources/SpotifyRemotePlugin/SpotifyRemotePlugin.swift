@@ -235,6 +235,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
             "uri": track.uri,
             "title": track.name,
             "artist": track.artist.name,
+            "artistUri": track.artist.uri,
             "album": track.album.name,
             "albumUri": albumUri,
             "durationMs": track.duration,

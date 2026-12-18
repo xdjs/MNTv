@@ -1,35 +1,12 @@
 // PROTOTYPE — one view of "the listener's music app" for the iOS shell, so
 // home and the floating player work the same for Spotify (App Remote) and
 // Apple Music (native MusicKit).
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { SpotifyRemote, configureSpotifyRemote, type RemoteContentSection } from "./spotifyRemote";
 import { AppleMusic, rememberAppleStorefront, type AppleMusicStatus } from "./appleMusic";
 
-export type NativeService = "Spotify" | "Apple Music";
-
-const SERVICE_KEY = "mntv.musicService";
-
-/** The service the listener picked after logging in, or null before they choose. */
-export function readChosenService(): NativeService | null {
-  const v = localStorage.getItem(SERVICE_KEY);
-  return v === "Spotify" || v === "Apple Music" ? v : null;
-}
-
-export function saveChosenService(service: NativeService) {
-  localStorage.setItem(SERVICE_KEY, service);
-  window.dispatchEvent(new Event("mntv-service-changed"));
-}
-
-/** The chosen service, kept in sync when it changes elsewhere in the app. */
-export function useChosenService(): NativeService | null {
-  const [service, setService] = useState(readChosenService);
-  useEffect(() => {
-    const sync = () => setService(readChosenService());
-    window.addEventListener("mntv-service-changed", sync);
-    return () => window.removeEventListener("mntv-service-changed", sync);
-  }, []);
-  return service;
-}
+import type { NativeService } from "./service";
+export { readChosenService, saveChosenService, useChosenService, type NativeService } from "./service";
 
 export interface NowPlaying {
   uri: string;
@@ -90,47 +67,76 @@ export function useNativeMusic(service: NativeService | null, showRecommendation
     }
   }, []);
 
-  // Spotify
-  useEffect(() => {
-    if (service !== "Spotify") return;
-    setNowPlaying(null);
-    setSections([]);
-    const handles: { remove: () => void }[] = [];
-    const loadRows = () =>
-      SpotifyRemote.getRecommended()
-        .then(({ sections }) => setSections(sections.map(musicOnly).filter((x) => x.items.length > 0 && !NON_MUSIC.test(x.title))))
-        .catch(() => {});
-    configureSpotifyRemote().then(({ installed }) => setSpotifyInstalled(installed)).catch(() => {});
-    SpotifyRemote.getState().then((s) => {
-      setSpotifyInstalled(s.installed);
-      if (s.state && !s.state.isAd && !s.state.isEpisode) onState({ ...s.state });
-      if (showRecommendations && s.connected) loadRows();
-    }).catch(() => {});
-    SpotifyRemote.addListener("playerState", (s) => {
-      if (!s.isAd && !s.isEpisode) onState({ ...s });
-    }).then((h) => handles.push(h));
-    SpotifyRemote.addListener("connection", (e) => { if (showRecommendations && e.status === "connected") loadRows(); })
-      .then((h) => handles.push(h));
-    return () => handles.forEach((h) => h.remove());
-  }, [service, onState, showRecommendations]);
+  const requestAppleAccess = useRef<(() => void) | null>(null);
 
-  // Apple Music
-  useEffect(() => {
-    if (service !== "Apple Music") return;
+  // Each subscription owns its own callbacks. Capacitor may resolve a listener,
+  // initial state or personal row request after a switch or logout.
+  useLayoutEffect(() => {
     setNowPlaying(null);
     setSections([]);
-    const handles: { remove: () => void }[] = [];
-    const toNow = (s: { uri: string; title: string; artist: string; album: string; albumArt?: string; durationMs: number; positionMs: number; isPaused: boolean; receivedAt: number }): NowPlaying =>
-      ({ ...s, canSkipNext: true });
-    AppleMusic.getStatus().then((st) => {
-      setAppleStatus(st);
-      rememberAppleStorefront(st);
-      if (st.status !== "authorized") return;
-      AppleMusic.getState().then((r) => { if (r.state?.uri) onState(toNow(r.state)); }).catch(() => {});
-      if (showRecommendations) AppleMusic.getRecommended().then(({ sections }) => setSections(sections)).catch(() => {});
-    }).catch(() => {});
-    AppleMusic.addListener("playerState", (s) => { if (s.uri) onState(toNow(s)); }).then((h) => handles.push(h));
-    return () => handles.forEach((h) => h.remove());
+    setAppleStatus(null);
+    setSpotifyInstalled(true);
+    if (!service) return;
+    let active = true;
+    let receivedEvent = false;
+    const handles: { remove: () => Promise<void> }[] = [];
+    const listen = (pending: Promise<typeof handles[number]>) => {
+      pending.then(h => {
+        if (active) handles.push(h);
+        else void h.remove();
+      }).catch(() => {});
+    };
+    if (service === "Spotify") {
+      const loadRows = () => {
+        if (!showRecommendations || !active) return;
+        SpotifyRemote.getRecommended().then(({ sections }) => {
+          if (active) setSections(sections.map(musicOnly).filter(x => x.items.length && !NON_MUSIC.test(x.title)));
+        }).catch(() => {});
+      };
+      configureSpotifyRemote().then(({ installed }) => {
+        if (active) setSpotifyInstalled(installed);
+      }).catch(() => {});
+      SpotifyRemote.getState().then(s => {
+        if (!active) return;
+        setSpotifyInstalled(s.installed);
+        if (!receivedEvent && s.state && !s.state.isAd && !s.state.isEpisode) onState(s.state);
+        if (s.connected) loadRows();
+      }).catch(() => {});
+      listen(SpotifyRemote.addListener("playerState", s => {
+        if (!active) return;
+        receivedEvent = true;
+        if (s.isAd || s.isEpisode) setNowPlaying(null);
+        else onState(s);
+      }));
+      listen(SpotifyRemote.addListener("connection", e => { if (e.status === "connected") loadRows(); }));
+    } else {
+      const refresh = (st: AppleMusicStatus) => {
+        if (!active) return;
+        setAppleStatus(st);
+        rememberAppleStorefront(st);
+        if (st.status !== "authorized") return;
+        AppleMusic.getState().then(({ state }) => {
+          if (active && !receivedEvent && state?.uri) onState({ ...state, canSkipNext: true });
+        }).catch(() => {});
+        if (showRecommendations) AppleMusic.getRecommended().then(({ sections }) => {
+          if (active) setSections(sections);
+        }).catch(() => {});
+      };
+      AppleMusic.getStatus().then(refresh).catch(() => {});
+      requestAppleAccess.current = () => { AppleMusic.authorize().then(refresh).catch(() => {}); };
+      listen(AppleMusic.addListener("playerState", s => {
+        if (!active) return;
+        receivedEvent = true;
+        if (s.uri) onState({ ...s, canSkipNext: true });
+        else setNowPlaying(null);
+      }));
+    }
+    return () => {
+      active = false;
+      follow.current = null;
+      requestAppleAccess.current = null;
+      handles.forEach(h => { void h.remove(); });
+    };
   }, [service, onState, showRecommendations]);
 
   const setup: SetupNeed | null =
@@ -149,22 +155,14 @@ export function useNativeMusic(service: NativeService | null, showRecommendation
       else SpotifyRemote.resume().catch(() => {});
       return;
     }
-    if (service === "Apple Music") {
-      AppleMusic.authorize().then((st) => {
-        setAppleStatus(st);
-        rememberAppleStorefront(st);
-        if (st.status === "authorized") {
-          AppleMusic.getState().then((r) => { if (r.state?.uri) onState({ ...r.state, canSkipNext: true }); }).catch(() => {});
-          if (showRecommendations) AppleMusic.getRecommended().then(({ sections }) => setSections(sections)).catch(() => {});
-        }
-      }).catch(() => {});
-    }
-  }, [service, spotifyInstalled, onState, showRecommendations]);
+    requestAppleAccess.current?.();
+  }, [service, spotifyInstalled]);
 
   const playItem = useCallback((item: { uri: string }, onFollow: (np: NowPlaying) => void) => {
-    follow.current = { from: nowPlaying?.uri ?? "", cb: onFollow };
+    const pending = { from: nowPlaying?.uri ?? "", cb: onFollow };
+    follow.current = pending;
     const started = service === "Apple Music" ? AppleMusic.play({ uri: item.uri }) : SpotifyRemote.play({ uri: item.uri });
-    started.catch(() => { follow.current = null; });
+    started.catch(() => { if (follow.current === pending) follow.current = null; });
   }, [service, nowPlaying?.uri]);
 
   const toggle = useCallback(() => {

@@ -14,16 +14,16 @@ import NativeWelcome from "./NativeWelcome";
 import logo from "@/assets/musicnerd-logo.png";
 import { useUserProfile } from "@/hooks/useMusicNerdState";
 import type { UserProfile } from "@/mock/types";
-import { ensureSupabaseSession } from "@/lib/ensureSupabaseSession";
+import { useNativeSession } from "@/lib/native/useNativeSession";
 import { buildListenRoute } from "@/lib/listenRoute";
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { stagingTracks } from "@/lib/stories/stagingCatalog";
-import { DEMO_TRACKS } from "@/data/seedNuggets";
+import { DEMO_TRACKS, getDemoTrackUri } from "@/data/seedNuggets";
 import SearchOverlay from "@/components/SearchOverlay";
-import spotifyLogo from "@/assets/spotify-logo.png";
+import spotifyLogo from "@/assets/spotify-logo.svg";
 import { setPlayerGateOpen } from "@/lib/native/playerGate";
-import { AppleMusic } from "@/lib/native/appleMusic";
 import { useChosenService, saveChosenService, useNativeMusic, type NativeService } from "@/lib/native/useNativeMusic";
+import { hasSkippedLogin, setSkippedLogin as rememberGuest } from "@/lib/native/service";
 import NativeServicePicker, { AppleMusicBadge } from "./NativeServicePicker";
 import { cn } from "@/lib/utils";
 
@@ -42,7 +42,7 @@ export default function NativeHome() {
   const musicNerd = usePrivyAuth();
   // "Not now" lasts for this launch only, so the welcome screen returns
   // next time until the listener has an account.
-  const [skippedLogin, setSkippedLogin] = useState(() => sessionStorage.getItem("mntv.loginSkipped") === "1");
+  const [skippedLogin, setSkippedLogin] = useState(hasSkippedLogin);
   // If Privy can't start (offline, origin not allowed), stop holding on the
   // logo after a few seconds and show the welcome screen anyway.
   const [privySlow, setPrivySlow] = useState(false);
@@ -50,40 +50,47 @@ export default function NativeHome() {
     const t = setTimeout(() => setPrivySlow(true), 5000);
     return () => clearTimeout(t);
   }, []);
-  const [sessionError, setSessionError] = useState<string | null>(null);
-  const chosenService = useChosenService();
-  const service = STAGING_STORIES ? "Apple Music" : chosenService;
-  const music = useNativeMusic(service, true);
+  const service = useChosenService();
+  const entered = musicNerd.authenticated || skippedLogin;
+  const session = useNativeSession(entered && !!service);
+  const music = useNativeMusic(entered && session.ready ? service : null, true);
   // Local state drives the toggle so it responds on tap, independent of
   // when the saved profile round-trips (DB hydration can lag behind).
   const [tier, setTier] = useState<Tier>(profile?.calculatedTier ?? "curious");
 
-  // Anonymous session + a profile on the chosen service, so the existing
-  // Listen route, search and player all follow that service.
+  // Only the original tiered feed persists a legacy taste profile.
   useEffect(() => {
-    if (STAGING_STORIES || !service) return;
-    ensureSupabaseSession()
-      .then(() => {
-        if (profile?.streamingService !== service) {
-          return saveProfile({ ...(profile ?? {}), streamingService: service, calculatedTier: tier });
-        }
-      })
-      .catch((e: Error) => setSessionError(e.message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the service changes
-  }, [service]);
+    if (STAGING_STORIES || !entered || !session.ready || !service || profile?.streamingService === service) return;
+    void saveProfile({ ...(profile ?? {}), streamingService: service, calculatedTier: tier });
+  }, [entered, session.ready, service, profile, saveProfile, tier]);
 
   const listen = (t: { artist: string; title: string; album?: string; uri?: string; art?: string }) =>
-    navigate(buildListenRoute({ ...t, streamingService: service ?? "Spotify" }));
+    navigate(buildListenRoute({ ...t, streamingService: service }));
 
-  const openRowItem = (item: { title: string; subtitle: string; uri: string }) => {
+  const playSong = (song: Parameters<typeof listen>[0]) => {
+    // Explicitly tapping a song resumes it. Opening the current story alone
+    // never changes the listener's pause state.
+    if (music.nowPlaying?.isPaused && music.nowPlaying.uri === song.uri) music.toggle();
+    listen(song);
+  };
+
+  const openRowItem = (item: { title: string; subtitle: string; uri: string; image?: string }) => {
     if (/^(spotify:track|apple:song):/.test(item.uri)) {
-      listen({ artist: item.subtitle, title: item.title, uri: item.uri });
+      playSong({ artist: item.subtitle, title: item.title, uri: item.uri, art: item.image });
       return;
     }
-    // Album, playlist, mix or station: start it in the music app, then open
-    // the first song it plays.
-    music.playItem(item, (np) => listen({ artist: np.artist, title: np.title, album: np.album, uri: np.uri }));
+    music.playItem(item, np => listen({
+      artist: np.artist, title: np.title, album: np.album, uri: np.uri, art: np.albumArt,
+    }));
   };
+
+  const examples = STAGING_STORIES
+    ? stagingTracks(service === "Apple Music").map(t => ({
+      artist: t.artist, title: t.title, album: t.album, uri: t.uri, art: t.imageUrl,
+    }))
+    : DEMO_TRACKS.slice(0, 12).map(t => ({
+      artist: t.artist, title: t.title, album: t.album, uri: getDemoTrackUri(t, service ?? undefined), art: t.coverArtUrl,
+    }));
 
   const pickTier = (id: Tier) => {
     setTier(id);
@@ -93,10 +100,10 @@ export default function NativeHome() {
   // Splash until Privy knows whether there's a session (so a logged-in
   // listener never sees the welcome screen flash), then welcome or home.
   const screen: "splash" | "welcome" | "choose" | "home" =
-    STAGING_STORIES ? "home"
-    : !musicNerd.ready && !skippedLogin && !privySlow ? "splash"
+    !musicNerd.ready && !skippedLogin && !privySlow ? "splash"
     : !musicNerd.authenticated && !skippedLogin ? "welcome"
     : !service ? "choose"
+    : !session.ready ? "splash"
     : "home";
 
   // The floating player belongs to the signed-in app, not the welcome flow.
@@ -117,8 +124,16 @@ export default function NativeHome() {
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
         >
           {screen === "splash" ? (
-            <div className="flex min-h-screen items-center justify-center bg-black">
+            <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-black px-6 text-white">
               <img src={logo} alt="" className="h-20 w-20 rounded-full opacity-90" />
+              {session.failed && (
+                <>
+                  <p role="alert" className="text-sm text-white/60">Couldn't connect to MusicNerd TV.</p>
+                  <button onClick={session.retry} className="h-12 rounded-full bg-primary px-8 text-[15px] font-bold text-black">
+                    Try again
+                  </button>
+                </>
+              )}
             </div>
           ) : screen === "choose" ? (
             <NativeServicePicker onPick={saveChosenService} />
@@ -126,7 +141,7 @@ export default function NativeHome() {
             <NativeWelcome
               ready={musicNerd.ready}
               onLogin={() => musicNerd.login()}
-              onSkip={() => { sessionStorage.setItem("mntv.loginSkipped", "1"); setSkippedLogin(true); }}
+              onSkip={() => { rememberGuest(true); setSkippedLogin(true); }}
             />
           )}
         </motion.div>
@@ -151,9 +166,7 @@ export default function NativeHome() {
             <img src={logo} alt="" className="h-8 w-8 rounded-full" />
             <span className="text-[17px] font-bold tracking-tight">MusicNerd TV</span>
           </div>
-          {STAGING_STORIES ? (
-            <span className="text-xs font-medium text-white/60">Staging</span>
-          ) : <button
+          <button
             onClick={() => setProfileOpen(true)}
             aria-label="Profile"
             className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-sm font-bold active:scale-95"
@@ -165,10 +178,8 @@ export default function NativeHome() {
             ) : (
               <UserRound className="h-5 w-5 text-white/80" />
             )}
-          </button>}
+          </button>
         </header>
-
-        {sessionError && <p className="mt-2 text-sm text-red-400">Couldn't start a session: {sessionError}</p>}
 
         <button
           onClick={() => setSearchOpen(true)}
@@ -234,47 +245,21 @@ export default function NativeHome() {
           </section>
         ))}
 
-        {STAGING_STORIES && (
-          <section className="mt-8">
-            <h2 className="text-[19px] font-bold">Demo Stories</h2>
-            <p className="mt-1 mb-4 text-[13px] text-white/60">Try these songs to check the Music Nerd stories feed.</p>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-5">
-              {stagingTracks(true).map(song => (
-                <button key={song.uri} onClick={async () => {
-                  // A fresh tap on a paused song should resume where the
-                  // listener left off. Returning to Listen alone must not.
-                  const state = (await AppleMusic.getState().catch(() => null))?.state;
-                  if (state?.uri === song.uri && state.isPaused) await AppleMusic.resume().catch(() => {});
-                  navigate(song.href);
-                }} className="min-w-0 text-left active:scale-[0.99]">
-                  <img src={song.imageUrl} className="aspect-square w-full rounded object-cover" alt="" />
-                  <p className="mt-1.5 truncate text-[13px] font-semibold">{song.title}</p>
-                  <p className="truncate text-xs text-white/60">{song.artist}</p>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Songs whose stories are ready instantly: something to tap before
-            the music app connects, and for listeners new to MNTV. */}
-        {!STAGING_STORIES && <section className="mt-8">
+        <section className="mt-8">
           <h2 className="text-[19px] font-bold">Demo Stories</h2>
-          <p className="mb-3 text-[13px] text-white/50">Ready instantly. Tap one to see how it works.</p>
+          <p className="mb-3 text-[13px] text-white/50">
+            {STAGING_STORIES ? "Try a song from the Music Nerd stories feed." : "Ready instantly. Tap one to see how it works."}
+          </p>
           <div className="-mx-5 flex gap-3 overflow-x-auto scrollbar-hide px-5">
-            {DEMO_TRACKS.slice(0, 12).map((t) => (
-              <button
-                key={t.id}
-                onClick={() => listen({ artist: t.artist, title: t.title, album: t.album, uri: t.trackUri, art: t.coverArtUrl })}
-                className="w-36 flex-shrink-0 text-left"
-              >
-                <img src={t.coverArtUrl} alt="" className="aspect-square w-full rounded object-cover" loading="lazy" />
-                <p className="mt-1.5 truncate text-[13px] font-semibold">{t.title}</p>
-                <p className="truncate text-xs text-white/50">{t.artist}</p>
+            {examples.map(song => (
+              <button key={song.uri} onClick={() => playSong(song)} className="w-36 flex-shrink-0 text-left">
+                <img src={song.art} alt="" className="aspect-square w-full rounded object-cover" loading="lazy" />
+                <p className="mt-1.5 truncate text-[13px] font-semibold">{song.title}</p>
+                <p className="truncate text-xs text-white/50">{song.artist}</p>
               </button>
             ))}
           </div>
-        </section>}
+        </section>
 
         <p className="mt-10 flex items-center justify-center gap-2 pb-8 text-[11px] text-white/40">
           {service === "Apple Music"
@@ -323,7 +308,7 @@ export default function NativeHome() {
                 </div>
               ) : (
                 <div>
-                  <p className="text-[17px] font-bold">Save the stories you love</p>
+                  <p className="text-[17px] font-bold">{STAGING_STORIES ? "MusicNerd account" : "Save the stories you love"}</p>
                   <p className="mt-1 text-[13px] text-white/50">One account for every MusicNerd app.</p>
                   <button
                     onClick={() => { setProfileOpen(false); musicNerd.login(); }}
@@ -335,33 +320,35 @@ export default function NativeHome() {
                 </div>
               )}
 
-              <p className="mt-7 text-[13px] font-semibold text-white/50">How deep do you want to go?</p>
-              <div className="mt-2 flex gap-1 rounded-full bg-white/10 p-1 text-sm">
-                {TIERS.map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => pickTier(t.id)}
-                    aria-pressed={tier === t.id}
-                    className={cn("relative flex-1 rounded-full py-2 transition-colors", tier === t.id ? "font-semibold text-black" : "text-white/70")}
+              {!STAGING_STORIES && (<>
+                <p className="mt-7 text-[13px] font-semibold text-white/50">How deep do you want to go?</p>
+                <div className="mt-2 flex gap-1 rounded-full bg-white/10 p-1 text-sm">
+                  {TIERS.map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => pickTier(t.id)}
+                      aria-pressed={tier === t.id}
+                      className={cn("relative flex-1 rounded-full py-2 transition-colors", tier === t.id ? "font-semibold text-black" : "text-white/70")}
+                    >
+                      {tier === t.id && (
+                        <motion.span layoutId="tier-pill" className="absolute inset-0 rounded-full bg-white"
+                          transition={{ type: "spring", stiffness: 500, damping: 35 }} />
+                      )}
+                      <span className="relative">{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <AnimatePresence mode="wait">
+                  <motion.p
+                    key={tier}
+                    initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }}
+                    transition={{ duration: 0.18 }}
+                    className="mt-2 text-center text-[13px] text-white/60"
                   >
-                    {tier === t.id && (
-                      <motion.span layoutId="tier-pill" className="absolute inset-0 rounded-full bg-white"
-                        transition={{ type: "spring", stiffness: 500, damping: 35 }} />
-                    )}
-                    <span className="relative">{t.label}</span>
-                  </button>
-                ))}
-              </div>
-              <AnimatePresence mode="wait">
-                <motion.p
-                  key={tier}
-                  initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }}
-                  transition={{ duration: 0.18 }}
-                  className="mt-2 text-center text-[13px] text-white/60"
-                >
-                  {TIERS.find((t) => t.id === tier)?.blurb}
-                </motion.p>
-              </AnimatePresence>
+                    {TIERS.find((t) => t.id === tier)?.blurb}
+                  </motion.p>
+                </AnimatePresence>
+              </>)}
 
               <p className="mt-7 text-[13px] font-semibold text-white/50">Music plays in</p>
               <div className="mt-2 flex gap-1 rounded-full bg-white/10 p-1 text-sm">
@@ -383,7 +370,12 @@ export default function NativeHome() {
 
               {musicNerd.authenticated && (
                 <button
-                  onClick={() => { setProfileOpen(false); musicNerd.logout(); }}
+                  onClick={() => {
+                    setProfileOpen(false);
+                    rememberGuest(false);
+                    setSkippedLogin(false);
+                    void musicNerd.logout();
+                  }}
                   className="mt-7 w-full py-2 text-center text-[13px] text-white/50"
                 >
                   Log out

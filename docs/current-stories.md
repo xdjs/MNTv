@@ -4,20 +4,20 @@ The TV staging site and Vercel preview builds read published stories from the ex
 
 ## Walkthrough
 
-Sign in, open **Browse**, and scroll to **Demo Tracks**. Each selection uses real catalog metadata and makes a fresh API read. There are no story fixtures in the player.
+On the web, sign in, open **Browse**, and scroll to **Demo Tracks**. On iPhone, open **Demo Stories** on Home. Each selection uses real catalog metadata and makes a fresh API read. There are no story fixtures in the player.
 
-| Recording | Expected at initial staging check | Apple song | Spotify track | ISRC |
+| Recording | Seen on staging on Dec 17, 2026 | Apple song | Spotify track | ISRC |
 | --- | --- | --- | --- | --- |
-| Dutchyyy • No Time to Be Sad | Two artist stories with vault citations | 1441031896 | 4j5qfBJ1qhXh5bXSoNmjs8 | QZES61847820 |
+| Dutchyyy • No Time to Be Sad | Eight artist stories plus a support link | 1441031896 | 4j5qfBJ1qhXh5bXSoNmjs8 | QZES61847820 |
 | Fleetwood Mac • Dreams | One song story | 594061856 | 5TDZyWDfbQFQJabbPwImVY | USWB10400046 |
 | Fleetwood Mac • Go Your Own Way | One song story | 594061859 | 07GvNcU1WdyZJq3XxP0kZa | USWB10400050 |
-| Turnover • Dizzy On the Comedown | Empty editorial feed at first check | 1493927292 | 3vkj94FiLgUz3ysZcmIXPx | QMCE71300249 |
+| Turnover • Dizzy On the Comedown | Two artist stories | 1493927292 | 3vkj94FiLgUz3ysZcmIXPx | QMCE71300249 |
 
 On mobile, swipe up to read, use the heart to save the ID for the session and use **Tell me more** to visit the original citation. Change songs while a request is in flight. The previous artist's text and links should disappear immediately. Return from a hidden tab to recheck publication. The API can change independently of the TV build.
 
 ## Identity and selection
 
-1. Check the playback URI, artist, title and available album against the provider credit. Use a matching single Spotify credit from playback or the provider catalog. The current artist lookup has no general Apple ID resolution. Apple playback uses a short reviewed set in `src/lib/stories/stagingCatalog.ts`. The Dutchyyy Apple link is ambiguous on staging, so only the exact reviewed song is mapped. For the two verified Rumours recordings above, send the title without Spotify's remaster suffix. Preserve edition text elsewhere.
+1. Check the playback URI, artist, title and available album against the provider credit. Use a matching single Spotify credit from playback or the provider catalog. The current artist lookup has no general Apple ID resolution. Apple playback uses a short reviewed set in `src/lib/stories/stagingCatalog.ts`. The Dutchyyy Apple link is ambiguous on staging, so only exact reviewed recordings are mapped. For the two verified Rumours recordings above, send the title without Spotify's remaster suffix. Preserve edition text elsewhere.
 2. Use `GET /api/artists?name=<encoded provider reference>&readOnly=true` on `https://musicnerd-api-staging.vercel.app`. Send a Spotify artist URI or Deezer artist URL. Require a single existing Music Nerd UUID with the matching provider ID and artist label. Never use a bare name to create or infer an artist.
 3. Request `GET /api/artist/{uuid}/stories?track=Dreams&album=Rumours` for playback. Artist surfaces omit both parameters. Use the default grouped response and check its artist UUID. Only send public lookup data, without listener credentials.
 4. Use the first group with readable, cited cards in song, album, artist, then discovery order. Keep support actions separate from editorial cards. Missing identity or content yields an empty state. A failed Stories request has its own error state. There was no populated album example in the initial staging check, so test that fallback with the reader tests.
@@ -46,25 +46,67 @@ The review path bypasses nugget generation, old story caches, the companion gene
 
 A general rollout needs persistent provider-to-artist and recording/release links, broader published coverage and shared story IDs for saves and follow-ups. Keep the reader independent of that work. A TV frontend release does not deploy the TV function. This change uses the existing Music Nerd API and schema.
 
-## MusicNerd TV 1.0, TestFlight build 3
+## iPhone app with the shared reader
 
-Use Node 24 and the existing public TV client settings. Run `npm ci` and
-`npm run ios:stories` before archiving the App scheme for the existing
-TestFlight app. This command builds Vite in staging mode and runs Capacitor
-sync with an isolated local origin. A normal web build uses different
-settings. Check the archive for the expected index, bundles, Apple Music
-and Spotify plug-ins, and the staging host before uploading.
+Run `npm ci` with Node 24 and the public TV client settings, then
+`npm run ios:stories` before building the App scheme. This selects the staging
+reader in the regular app at `capacitor://localhost`. Keep this origin for
+Music Nerd sign-in. The old build 3 review used a different origin. Someone
+who only used that build may need to choose their service again.
 
-The Stories build opens Apple Music directly. Search the catalog for a song
-or artist, open an album and play a track. After MusicKit permission, Home
-shows the current song and any recent or recommended music returned by
-Apple, alongside the four examples. No account login is needed for review.
-The mini player does not fetch listening history. An unfamiliar track
-can play even when we cannot safely match its artist. Skipping from an
-ordinary recording uses the normal related-song picker. Only the four
-examples cycle between themselves.
+When Apple supplies no recent albums or playlists, Home uses up to 12
+playable songs from the already authorized music library. It shows
+**Recently played** when play dates exist and **Recently added** otherwise.
+The library list and dates stay on the device. **For you** requires Apple's
+recommendations. The app leaves that row out if Apple returns none.
 
-Use the separate production build and approval process for a public web
-release. The Apple review build and staging site default to reading existing
-stories. A limited live trial requires the explicit settings above. A
-TestFlight upload does not activate a research job or deploy server code.
+Check the following on a phone before distribution.
+
+1. Sign in with Music Nerd or choose **Not now**. Choose Apple Music or
+   Spotify. Check that the green Spotify icon has transparent corners on
+   both the picker and setup screen. Returning listeners should see their
+   chosen service. Clearing WebView storage during playback must leave
+   the current service selected until the listener switches.
+2. Allow MusicKit access or connect Spotify. Check the current song, personal
+   rows, catalog search, artist and album screens and the floating player.
+   The player should stay hidden during setup and never double up on Listen.
+3. Play an example and a song from your own library. Both should follow the
+   same playback rules. Check that Next can leave the examples. A song
+   without a verified artist match should still play. Spotify App Remote
+   reports a primary artist without the full credit list. For recordings
+   outside the reviewed set, verify that artist against the live song and
+   read only the artist feed. This path cannot queue research.
+4. Switch services in Profile. Check that the player, search and Home all
+   switch and that a delayed response from the old service cannot replace
+   the new song. Check logout and a second launch. Test Spotify sign-in
+   with the standard app's registered callback. The separate test install
+   intentionally leaves the callback with the standard app.
+
+The shared reader uses a single story feed. Saves in this build are local
+to the review session. The app uses the existing TV session for protected
+routes and keeps the music service on the phone. Staging defaults to
+reading existing stories. Research still requires the explicit settings
+above. A TestFlight upload does not deploy server code. Use the separate
+production build and approval process for a public web release.
+
+
+## Additional listening checks
+
+The existing cross-service review matched these Apple recordings by ISRC,
+artist credit, title and duration. On playback, require the exact Apple
+song ID, single artist ID and ISRC plus a consistent name and song metadata.
+Use the verified Spotify artist ID to look up the public Music Nerd artist
+again. Do not extend a match to the rest of a catalog or show saved test
+content. No results is a valid response for a matched recording.
+
+| Artist | Song | Apple song | Spotify track | ISRC |
+| --- | --- | --- | --- | --- |
+| Dutchyyy | RawSauce | 1347421223 | 5PQicsj7iiluIvs9IBdHoq | QZARB1844151 |
+| LATASHÁ | Gogo Wyne | 1753189852 | 4RkBLphRZ4zv2xtMyasYOS | USA2P2020314 |
+| Sound of Fractures | Meant To Be | 1737327438 | 5pLwwYpKqMzDXpps2eEAIR | GX8LD2499977 |
+| Sound of Fractures | Let Go | 1813381532 | 1lMXMRPqStcU3hPu224ypT | FR59R2345763 |
+| Pete Rango | Rush | 1880499070 | 0aI82PdzcBiRqjtYo0iHBU | NL8RL2622115 |
+| TK | BROKEN BIRDS | 6796128512 | 1UvqiJF85cPfpX6l3uTndx | QZNMZ2473224 |
+| TK | GORGEOUS | 1825009045 | 2uJo4d9vKbfizluBTMO28d | QZMWW2587703 |
+| Rae Isla | Stones | 1817882147 | 6QbVbqLZglBEQz8bOpdV9x | QZYFZ2418736 |
+| Rae Isla | Ezra | 1748885223 | 7776Uv3npGC43Xmh6PaMr2 | USLS52457301 |

@@ -48,3 +48,14 @@ it("requires the exact catalog recording and an unambiguous, consistent artist c
   expect(await playbackRequest({ ...input, spotifyCredit: { ...artist, title: "Another", album: "Album" } }, signal, token)).toBeUndefined();
   expect(fetch).toHaveBeenCalledTimes(5);
 });
+
+it("allows only the confirmed artist feed for a Spotify App Remote primary credit", async () => {
+  const song = { uri: "spotify:track:" + "a".repeat(22), title: "Humming", artist: "Turnover", album: "Peripheral Vision" };
+  const credit = { name: song.artist, id: "0gLjJuczGWhqKVMmVpIT52", title: song.title, album: song.album, primaryOnly: true };
+  const read = (spotifyCredit: typeof credit) => playbackRequest({ ...song, spotifyCredit }, signal, token);
+  expect(await read(credit)).toEqual({ credit: { provider: "spotify", id: credit.id, name: song.artist } });
+  expect(await read({ ...credit, name: "Another artist" })).toBeUndefined();
+  expect(await read({ ...credit, title: "Humming (Live)" })).toBeUndefined();
+  expect(await read({ ...credit, id: "invalid" })).toBeUndefined();
+  expect(await playbackRequest({ ...song, artistId: "x".repeat(22), spotifyCredit: credit }, signal, token)).toBeUndefined();
+});

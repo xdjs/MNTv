@@ -246,8 +246,12 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// "Recently played" plus Apple's personal recommendations, shaped like
     /// the Spotify plugin's sections so home renders both the same way.
-    /// Needs the MusicKit app service; resolves an empty list without it.
+    /// Prefer Apple’s personalized rows. Use local songs if no recent containers are available.
     @objc func getRecommended(_ call: CAPPluginCall) {
+        guard MusicAuthorization.currentStatus == .authorized else {
+            call.resolve(["sections": []])
+            return
+        }
         Task {
             var sections: [[String: Any]] = []
             var errors: [String] = []
@@ -260,6 +264,11 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
             } catch {
                 print("[AppleMusic] recently played failed:", error)
                 errors.append("recent: \(error)")
+            }
+            if sections.isEmpty, let row = await Task.detached(priority: .utility, operation: {
+                AppleLibraryRow.load()
+            }).value {
+                sections.append(row)
             }
             do {
                 let recs = try await MusicPersonalRecommendationsRequest().response().recommendations

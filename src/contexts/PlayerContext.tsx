@@ -8,6 +8,7 @@ import { SpotifyPlaybackEngine, type SpotifyStateTrack } from "@/lib/engines/Spo
 import { AppleMusicPlaybackEngine } from "@/lib/engines/AppleMusicPlaybackEngine";
 import { AppRemotePlaybackEngine } from "@/lib/engines/AppRemotePlaybackEngine";
 import { AppleNativePlaybackEngine } from "@/lib/engines/AppleNativePlaybackEngine";
+import { usePlayerGateOpen } from "@/lib/native/playerGate";
 import { SpotifyRemote, isNativeApp } from "@/lib/native/spotifyRemote";
 import { getServiceFromUri } from "@/lib/trackUri";
 import { STAGING_STORIES } from "@/lib/stories/reader";
@@ -264,7 +265,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   //
   // Profile strings are translated to engine strings below; engine.service is
   // used downstream for setActivePlayer and syncExternalTrack guards.
-  const service = profile?.streamingService;
+  const gateOpen = usePlayerGateOpen();
+  const service = isNativeApp() && !gateOpen ? undefined : profile?.streamingService;
+
+  // Do not forward an old song URI or history to a newly connected player.
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    setCurrentTrackUri(null);
+    setCurrentTrack(null);
+    setSpotifyStateTrack(null);
+    setActivePlayer("none");
+    setSpTime(0);
+    setSpDuration(0);
+    setSpPlaying(false);
+    trackHistoryRef.current = [];
+    setPrevTrackRoute(null);
+  }, [service]);
 
   useEffect(() => {
     // Determine which engine to create based on profile service + token.

@@ -1,11 +1,11 @@
 import { isNativeApp } from "@/lib/native/spotifyRemote";
 import { STAGING_STORIES } from "@/lib/stories/reader";
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
+import { useChosenService } from "@/lib/native/service";
 import type { UserProfile } from "@/mock/types";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 
-const reviewProfile: UserProfile = { streamingService: "Apple Music", calculatedTier: "curious" };
 const PROFILE_KEY = "musicnerd_profile";
 const PROFILE_UPDATED_EVENT = "musicnerd-profile-updated";
 
@@ -165,6 +165,15 @@ async function saveProfileToDB(p: UserProfile, userId: string): Promise<void> {
 
 export function useUserProfile() {
   const { user } = useAuth();
+  // Native Stories has one feed. Derive the player profile from the listener's
+  // device choice without loading or rewriting a legacy web taste profile.
+  const nativeStories = STAGING_STORIES && isNativeApp();
+  const service = useChosenService(nativeStories);
+  // The legacy type requires a tier. Keep the default pink accent when
+  // returning from Listen without presenting a tier choice or changing depth.
+  const deviceProfile = useMemo<UserProfile | null>(() => service
+    ? { streamingService: service, calculatedTier: "nerd" }
+    : null, [service]);
 
   const [profile, setProfileState] = useState<UserProfile | null>(() =>
     parseStoredProfile(localStorage.getItem(PROFILE_KEY))
@@ -203,7 +212,7 @@ export function useUserProfile() {
   useEffect(() => {
     // No signed-in user → nothing to hydrate. If we still had `loading`
     // pending from init, resolve it now so route gates don't hang.
-    if (!user?.id) {
+    if (nativeStories || !user?.id) {
       setLoading(false);
       return;
     }
@@ -252,13 +261,14 @@ export function useUserProfile() {
       notifyProfileUpdated();
     });
     return () => { cancelled = true; };
-  }, [user?.id]);
+  }, [nativeStories, user?.id]);
 
   // Mutating callbacks write to localStorage then dispatch the profile-updated
   // event. The event fires synchronously and the listener above re-reads
   // localStorage, so the originating instance gets its own update through the
   // same path as every other instance — single data flow, no double-set.
   const saveProfile = useCallback(async (p: UserProfile) => {
+    if (nativeStories) return;
     // Persist what was passed — DON'T auto-stamp tasteRefreshedAt
     // here. Earlier this hook stamped on any save with `topArtists`,
     // which falsely-reset the 24h TTL on saves that didn't actually
@@ -270,13 +280,13 @@ export function useUserProfile() {
     localStorage.setItem(PROFILE_KEY, JSON.stringify(p));
     notifyProfileUpdated();
     if (user?.id) await saveProfileToDB(p, user.id);
-  }, [user?.id]);
+  }, [nativeStories, user?.id]);
 
   const clearProfile = useCallback(() => {
     clearStoredProfile();
   }, []);
 
-  if (STAGING_STORIES && isNativeApp()) return { profile: reviewProfile, loading: false, saveProfile, clearProfile };
+  if (nativeStories) return { profile: deviceProfile, loading: false, saveProfile, clearProfile };
   return { profile, loading, saveProfile, clearProfile };
 }
 

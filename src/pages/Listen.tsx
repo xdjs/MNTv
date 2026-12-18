@@ -25,7 +25,6 @@ import ErrorBoundary from "@/components/ErrorBoundary";
 import { isPlayingRecording } from "@/lib/stories/isPlayingRecording";
 import { usePlaybackStories } from "@/hooks/usePlaybackStories";
 import { isSafeUrl } from "@/lib/urlSafety";
-import { stagingTracks } from "@/lib/stories/stagingCatalog";
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { listenMetadata } from "@/lib/stories/listenMetadata";
 import { useAINuggets } from "@/hooks/useAINuggets";
@@ -39,7 +38,7 @@ import { pickNextTrack, type SpotifyTrackResult } from "@/lib/skipCascade";
 import { useTierAccent } from "@/hooks/useTierAccent";
 import PageTransition from "@/components/PageTransition";
 import { isNativeApp, SpotifyRemote } from "@/lib/native/spotifyRemote";
-import spotifyLogo from "@/assets/spotify-logo.png";
+import spotifyLogo from "@/assets/spotify-logo.svg";
 import type { Nugget, Source, AnimationStyle } from "@/mock/types";
 
 const HIDE_DELAY = 3000;
@@ -316,14 +315,6 @@ export default function Listen() {
 
   const navigateToRelated = useCallback(async () => {
     if (!track) return;
-    if (STAGING_STORIES && isNativeApp()) {
-      const songs = stagingTracks(true);
-      const current = songs.findIndex(t => t.uri === trackUri);
-      if (current >= 0) {
-        navigate(songs[(current + 1) % songs.length].href);
-        return;
-      }
-    }
     isNavigatingRef.current = true;
     setSkipLoading(true);
 
@@ -353,9 +344,15 @@ export default function Listen() {
   }, [track, trackUri, navigate, player, profile, isAppleMusicUser]);
 
   const handlePrev = useCallback(() => {
-    isNavigatingRef.current = true;
     const prev = player.popTrackHistory();
-    if (prev) navigate(prev);
+    if (!prev) {
+      // The first song has no previous route. Don't leave external skips
+      // locked out forever after a tap on Previous.
+      if (isNativeApp()) player.seek(0);
+      return;
+    }
+    isNavigatingRef.current = true;
+    navigate(prev);
   }, [navigate, player]);
 
   const handleNext = useCallback(() => {
@@ -456,6 +453,9 @@ export default function Listen() {
   // route says, trust the SDK's albumArtUrl (it matches what's
   // actually playing).
   const effectiveCoverArt = useMemo(() => {
+    if (isNativeApp() && spotifyStateTrack?.albumArtUrl && spotifyStateTrack.spotifyUri === trackUri) {
+      return spotifyStateTrack.albumArtUrl;
+    }
     if (!spotifyStateTrack?.albumArtUrl) {
       return track?.coverArtUrl || "";
     }
@@ -575,6 +575,8 @@ export default function Listen() {
       : track.artist
     : "";
   const activeCredit = isExternalListenMode ? externalPlayback : spotifyStateTrack;
+  const remoteArtist = !isExternalListenMode ? spotifyStateTrack?.appRemoteArtistUri : undefined;
+  const artistUri = activeCredit?.artistUri || remoteArtist;
   const uri = realTrackMeta?.trackUri || trackUri;
   const syncConflict = isExternalListenMode
     ? !activeCredit?.spotifyUri || activeCredit.spotifyUri !== uri
@@ -582,8 +584,8 @@ export default function Listen() {
       (activeCredit?.spotifyUri && activeCredit.spotifyUri !== uri));
   const published = usePlaybackStories(trackId, STAGING_STORIES && track && uri && !syncConflict ? {
     uri, artist: track.artist, title: track.title, album: track.album, artistId: track.artistId,
-    spotifyCredit: uri.startsWith("spotify:track:") && activeCredit?.spotifyUri === uri && activeCredit.artistUri ? {
-      id: activeCredit.artistUri.replace(/^spotify:artist:/, ""), name: activeCredit.artist,
+    spotifyCredit: uri.startsWith("spotify:track:") && activeCredit?.spotifyUri === uri && artistUri?.startsWith("spotify:artist:") ? {
+      id: artistUri.slice("spotify:artist:".length), name: activeCredit.artist, primaryOnly: !!remoteArtist,
       title: activeCredit.title, album: activeCredit.album,
     } : undefined,
   } : null, getValidToken, isPlayingRecording(

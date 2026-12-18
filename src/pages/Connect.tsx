@@ -7,7 +7,7 @@ import PageTransition from "@/components/PageTransition";
 import MusicNerdLogo from "@/components/MusicNerdLogo";
 import { useUserProfile, getStoredProfile } from "@/hooks/useMusicNerdState";
 import type { UserProfile } from "@/mock/types";
-import spotifyLogo from "@/assets/spotify-logo.png";
+import spotifyLogo from "@/assets/spotify-logo.svg";
 import { signInWithSpotify, prewarmSpotifyTaste, SPOTIFY_OAUTH_PENDING_KEY } from "@/hooks/useSpotifyAuth";
 import { sanitizeRedirect } from "@/lib/routeUtils";
 import { initiateAppleMusicAuth, fetchAppleMusicTaste } from "@/hooks/useAppleMusicAuth";
