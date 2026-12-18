@@ -1,6 +1,6 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
-// PROTOTYPE: iOS shell for testing Spotify App Remote. Not part of the web release.
+// Home, both music services and Stories share this iOS app identity.
 const config: CapacitorConfig = {
   appId: 'net.musicnerd.mntv.prototype',
   appName: 'MNTV',

@@ -48,11 +48,17 @@ A general rollout needs persistent provider-to-artist and recording/release link
 
 ## iPhone app with the shared reader
 
-Run `npm ci` with Node 24 and the public TV client settings, then
-`npm run ios:stories` before building the App scheme. This selects the staging
-reader in the regular app at `capacitor://localhost`. Keep this origin for
-Music Nerd sign-in. The old build 3 review used a different origin. Someone
-who only used that build may need to choose their service again.
+Use one iPhone app for Home, playback and Stories. Run `npm ci` with
+Node 24 and the public TV client settings, then `npm run ios:stories` to
+select the staging reader. Build the App scheme and update **MNTV** in
+place. Keep the original bundle ID `net.musicnerd.mntv.prototype`, the
+`capacitor://localhost` sign-in origin and the Spotify callback
+`mntv-proto://spotify-callback`. The temporary MNTV Stories app is retired.
+Someone who only used that install may need to choose a service again.
+
+Apple Music uses the system player so Home can follow the current song.
+Opening a story should preserve playback and position. Starting a new
+single song from search sets a new queue in the Music app.
 
 When Apple supplies no recent albums or playlists, Home uses up to 12
 playable songs from the already authorized music library. It shows
@@ -78,9 +84,8 @@ Check the following on a phone before distribution.
    read only the artist feed. This path cannot queue research.
 4. Switch services in Profile. Check that the player, search and Home all
    switch and that a delayed response from the old service cannot replace
-   the new song. Check logout and a second launch. Test Spotify sign-in
-   with the standard app's registered callback. The separate test install
-   intentionally leaves the callback with the standard app.
+   the new song. Check logout and a second launch. Confirm Spotify sign-in
+   returns to the same MNTV app and that only one icon is installed.
 
 The shared reader uses a single story feed. Saves in this build are local
 to the review session. The app uses the existing TV session for protected
