@@ -1,3 +1,4 @@
+import { isStoryCoverageGap } from "../../../supabase/functions/_shared/isStoryCoverageGap";
 import { z } from "zod";
 import { isSafeUrl } from "@/lib/urlSafety";
 import { appleArtists } from "./stagingCatalog";
@@ -110,23 +111,22 @@ async function readPage(path: string, artistId: string, query: URLSearchParams, 
   // The default response keeps support outside the editorial lists. Never
   // turn a CTA into a fact, even if an older response mixes it into a list.
   const seen = new Set<string>();
+  const gap = query.has("track") && isStoryCoverageGap(data.stories);
+  const stories: PublishedStory[] = [];
   for (const kind of ["track", "album", "artist", "discovery"] as const) {
     if ((kind === "track" || kind === "album") && !query.has(kind)) continue;
-    const stories: PublishedStory[] = [];
     for (const raw of data.stories[kind === "discovery" ? "artist" : kind]) {
       const parsed = card.safeParse(raw);
       if (!parsed.success || parsed.data.kind !== kind || seen.has(parsed.data.id)) continue;
       seen.add(parsed.data.id);
       stories.push(parsed.data);
     }
-    if (stories.length) return { stories, generating: data.generating };
+    if (stories.length) break;
   }
-  // Rejected content is not proof that an artist needs paid research.
-  // Never attach the follow-up to browsing or a malformed response.
-  const gap = query.has("track") && Object.values(data.stories).every(rows =>
-    rows.every(row => row !== null && typeof row === "object" && "kind" in row && row.kind === "support"));
+  // A discovery can be the fallback while idle. While waiting for a story,
+  // let the research status take its place, including when joining a job.
   return {
-    stories: [], generating: data.generating,
+    stories: gap && data.generating ? [] : stories, generating: data.generating,
     gap: gap ? { artistId, refresh: next => readPage(path, artistId, query, next) } : undefined,
   };
 }

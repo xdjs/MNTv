@@ -1,3 +1,5 @@
+import { isStoryCoverageGap } from "../_shared/isStoryCoverageGap.ts";
+
 const stage = "https://musicnerd-api-staging.vercel.app";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const headers = {
@@ -107,13 +109,11 @@ export async function coverage(
       feed?.status !== "ok" || feed.artistId !== id ||
       typeof feed.generating !== "boolean"
     ) return reply(503);
-    const groups = ["track", "album", "artist"].map((k) => feed.stories?.[k]);
-    if (!groups.every(Array.isArray)) return reply(503);
-    if (
-      groups.some((rows) =>
-        rows.some((row: { kind?: string } | null) => row?.kind !== "support")
-      )
-    ) return reply(200, "covered");
+    const { track, album, artist } = feed.stories ?? {};
+    if (![track, album, artist].every(Array.isArray)) return reply(503);
+    if (!isStoryCoverageGap({ track, album, artist })) {
+      return reply(200, "covered");
+    }
     if (feed.generating) return reply(200, "busy");
 
     // A POST with no target asks for artist stories. Only this request

@@ -11,7 +11,8 @@ export async function followEmptyFeed(
   attempted: Set<string>, submit?: Submit,
 ) {
   const gap = initial.gap;
-  if (!gap || initial.stories.length || signal.aborted) return;
+  // A recommendation may be visible while editorial coverage is still missing.
+  if (!gap || signal.aborted) return;
   try {
     if (!initial.generating) {
       if (!submit || attempted.has(gap.artistId)) return;
@@ -28,8 +29,8 @@ export async function followEmptyFeed(
         // A concurrent listener may have finished while we were deciding.
         const current = await withStoryDeadline(signal, gap.refresh);
         if (signal.aborted) return;
-        if (current.stories.length || !current.generating || !current.gap) {
-          apply(outcome === null && !current.stories.length ? { ...current, research: "failed" } : current);
+        if (!current.gap || !current.generating) {
+          apply(outcome === null && current.gap ? { ...current, research: "failed" } : current);
           return;
         }
       }
@@ -41,8 +42,8 @@ export async function followEmptyFeed(
       if (signal.aborted) return;
       const current = await withStoryDeadline(signal, gap.refresh);
       if (signal.aborted) return;
-      if (current.stories.length || !current.generating || !current.gap) {
-        apply(current.stories.length || !current.gap ? current : { ...current, research: "finished" });
+      if (!current.gap || !current.generating) {
+        apply(current.gap ? { ...current, research: "finished" } : current);
         return;
       }
     }
