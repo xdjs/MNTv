@@ -22,7 +22,7 @@ export async function followEmptyFeed(
       const outcome = await withStoryDeadline(signal, child => submit(gap.artistId, child)).catch(() => null);
       if (signal.aborted) return;
       if (outcome === "disabled" || outcome === "limited") {
-        apply({ stories: [], generating: false, limited: outcome === "limited", research: outcome === "disabled" ? "disabled" : undefined });
+        apply({ stories: initial.stories, generating: false, limited: outcome === "limited", research: outcome === "disabled" ? "disabled" : undefined });
         return;
       }
       if (outcome === "covered" || outcome === null) {

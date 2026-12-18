@@ -79,3 +79,17 @@ it("never starts on browse, real coverage, unknown or malformed rows", async () 
   ]) expect((await setup([response])).feed.gap).toBeUndefined();
   expect((await setup([page(false, [discovery])], false)).feed.gap).toBeUndefined();
 });
+
+it.each(["disabled", "limited"])("restores the original recommendation when the relay replies %s", async outcome => {
+  const { submit, follow, show, fetch } = await setup([page(false, [discovery, support])]);
+  submit.mockResolvedValueOnce(outcome);
+  await follow();
+  await follow();
+  const last = show.mock.lastCall?.[0];
+  expect(last?.stories).toMatchObject([discovery]);
+  expect(last?.generating).toBe(false);
+  expect(last?.limited).toBe(outcome === "limited");
+  expect(last?.research).toBe(outcome === "disabled" ? "disabled" : undefined);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
