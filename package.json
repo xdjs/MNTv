@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/release/writeBuildInfo.mjs && vite build",
-    "ios:stories": "vite build --mode staging && MNTV_STORIES_REVIEW=1 cap sync ios",
+    "ios:stories": "vite build --mode staging && cap sync ios",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "preview": "vite preview",

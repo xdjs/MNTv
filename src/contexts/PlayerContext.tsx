@@ -8,6 +8,7 @@ import { SpotifyPlaybackEngine, type SpotifyStateTrack } from "@/lib/engines/Spo
 import { AppleMusicPlaybackEngine } from "@/lib/engines/AppleMusicPlaybackEngine";
 import { AppRemotePlaybackEngine } from "@/lib/engines/AppRemotePlaybackEngine";
 import { AppleNativePlaybackEngine } from "@/lib/engines/AppleNativePlaybackEngine";
+import { usePlayerGateOpen } from "@/lib/native/playerGate";
 import { SpotifyRemote, isNativeApp } from "@/lib/native/spotifyRemote";
 import { getServiceFromUri } from "@/lib/trackUri";
 import { STAGING_STORIES } from "@/lib/stories/reader";
@@ -65,8 +66,8 @@ interface PlayerState {
   externalPlayback: ExternalTrack | null;
   /** True when user navigated from external playback — skip auto-play */
   isExternalListenMode: boolean;
-  /** Track the Spotify SDK reports as currently playing (may differ from what we loaded). */
-  spotifyStateTrack: SpotifyStateTrack | null;
+  /** Undefined until a playback report. Null when the player explicitly leaves music. */
+  spotifyStateTrack: SpotifyStateTrack | null | undefined;
   /** Whether the NowPlayingBar has d-pad focus (shared between Browse/NowPlayingBar) */
   nowPlayingFocused: boolean;
   /** Which element within NowPlayingBar is focused (0=track-info, 1=prev, 2=play, 3=next) */
@@ -147,7 +148,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [activePlayer, setActivePlayer] = useState<ActivePlayer>("none");
   const [currentTrackUri, setCurrentTrackUri] = useState<string | null>(null);
   const [currentTrack, setCurrentTrack] = useState<TrackMeta | null>(null);
-  const [spotifyStateTrack, setSpotifyStateTrack] = useState<SpotifyStateTrack | null>(null);
+  const [spotifyStateTrack, setSpotifyStateTrack] = useState<SpotifyStateTrack | null>();
   const onEndedRef = useRef<(() => void) | null>(null);
 
   // Stable ref for track URI (avoids stale closures)
@@ -264,7 +265,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   //
   // Profile strings are translated to engine strings below; engine.service is
   // used downstream for setActivePlayer and syncExternalTrack guards.
-  const service = profile?.streamingService;
+  const gateOpen = usePlayerGateOpen();
+  const service = isNativeApp() && !gateOpen ? undefined : profile?.streamingService;
+
+  // Do not forward an old song URI or history to a newly connected player.
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    setCurrentTrackUri(null);
+    setCurrentTrack(null);
+    setSpotifyStateTrack(undefined);
+    setActivePlayer("none");
+    setSpTime(0);
+    setSpDuration(0);
+    setSpPlaying(false);
+    trackHistoryRef.current = [];
+    setPrevTrackRoute(null);
+  }, [service]);
 
   useEffect(() => {
     // Determine which engine to create based on profile service + token.
@@ -314,7 +330,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (cancelled || !devToken) return;
         const am = new AppleMusicPlaybackEngine({
           developerToken: devToken,
-          onNowPlaying: (track) => setSpotifyStateTrack(track),
+          onNowPlaying: (track) => setSpotifyStateTrack(track ?? undefined),
           onError: (message) => toast.error(message),
           onReady: () => {
             // Guard against late onReady firing after the effect was cancelled

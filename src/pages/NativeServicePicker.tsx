@@ -2,7 +2,7 @@
 // Changeable later in the profile sheet.
 import { motion } from "framer-motion";
 import { Music } from "lucide-react";
-import spotifyLogo from "@/assets/spotify-logo.png";
+import spotifyLogo from "@/assets/spotify-logo.svg";
 import type { NativeService } from "@/lib/native/useNativeMusic";
 
 export function AppleMusicBadge({ className = "h-10 w-10" }: { className?: string }) {

@@ -49,6 +49,8 @@ export interface SpotifyStateTrack {
   spotifyUri: string;
   spotifyAlbumUri: string;
   artistUri?: string;
+  /** App Remote exposes only the primary credit, even on collaborations. */
+  appRemoteArtistUri?: string;
 }
 
 // ── Engine ────────────────────────────────────────────────────────────

@@ -350,15 +350,17 @@ export default function ImmersiveNuggetView({
   // ── Media Session ──────────────────────────────────────────────────
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata({
+    const metadata = new MediaMetadata({
       title: trackTitle, artist,
       artwork: artUrl ? [{ src: artUrl, sizes: "512x512" }] : [],
     });
+    navigator.mediaSession.metadata = metadata;
     navigator.mediaSession.setActionHandler("play", () => toggle());
     navigator.mediaSession.setActionHandler("pause", () => toggle());
     navigator.mediaSession.setActionHandler("previoustrack", () => onPrev?.());
     navigator.mediaSession.setActionHandler("nexttrack", () => onNext?.());
     return () => {
+      if (navigator.mediaSession.metadata === metadata) navigator.mediaSession.metadata = null;
       navigator.mediaSession.setActionHandler("play", null);
       navigator.mediaSession.setActionHandler("pause", null);
       navigator.mediaSession.setActionHandler("previoustrack", null);

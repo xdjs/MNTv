@@ -9,12 +9,13 @@
 // no-op, and track end is Spotify's business (it continues its own queue).
 import type { PluginListenerHandle } from "@capacitor/core";
 import type { PlaybackEngine, PlaybackState } from "./types";
+import { isNativeSong } from "@/lib/native/isNativeSong";
 import type { SpotifyStateTrack } from "./SpotifyPlaybackEngine";
 import { SpotifyRemote, configureSpotifyRemote, type RemotePlayerState } from "@/lib/native/spotifyRemote";
 
 export interface AppRemoteEngineOptions {
   onReady?: () => void;
-  onSpotifyStateTrack?: (track: SpotifyStateTrack) => void;
+  onSpotifyStateTrack?: (track: SpotifyStateTrack | null) => void;
   /** Spotify not installed — show the GET SPOTIFY FREE sheet. */
   onNotInstalled?: () => void;
   /** Free account can't pick a song; we opened it in Spotify instead. */
@@ -25,6 +26,7 @@ export class AppRemotePlaybackEngine implements PlaybackEngine {
   readonly service = "spotify" as const;
   readonly deviceId = null;
   private _ready = false;
+  private disposed = false;
   private lastUri: string | null = null;
   private state: RemotePlayerState | null = null;
   private stateListeners = new Set<(s: PlaybackState) => void>();
@@ -41,16 +43,24 @@ export class AppRemotePlaybackEngine implements PlaybackEngine {
   get ready() { return this._ready; }
 
   async init(): Promise<void> {
-    this.handles.push(await SpotifyRemote.addListener("playerState", (s) => this.onRemoteState(s)));
+    const handle = await SpotifyRemote.addListener("playerState", s => {
+      if (!this.disposed) this.onRemoteState(s);
+    });
+    if (this.disposed) return handle.remove();
+    this.handles.push(handle);
     await configureSpotifyRemote();
+    if (this.disposed) return;
     const snap = await SpotifyRemote.getState();
-    if (snap.state) this.onRemoteState(snap.state);
+    if (this.disposed) return;
+    if (!this.state && snap.state) this.onRemoteState(snap.state);
     this._ready = true;
     this.ticker = setInterval(() => this.emit(), 500);
     this.opts.onReady?.();
   }
 
   cleanup(): void {
+    this.disposed = true;
+    this._ready = false;
     this.handles.forEach((h) => h.remove());
     this.handles = [];
     if (this.ticker) clearInterval(this.ticker);
@@ -66,11 +76,13 @@ export class AppRemotePlaybackEngine implements PlaybackEngine {
     this.pending = { uri: trackUri, at: Date.now() };
     try {
       const res = await SpotifyRemote.play({ uri: trackUri });
+      if (this.disposed || this.lastUri !== trackUri) return;
       if (res.notInstalled) {
         this.pending = null;
         this.opts.onNotInstalled?.();
       }
     } catch (err) {
+      if (this.disposed || this.lastUri !== trackUri) return;
       // Most likely a Free account: Spotify won't play a single song on demand.
       console.warn("[AppRemote] play failed, opening in Spotify:", err);
       this.pending = null;
@@ -116,13 +128,21 @@ export class AppRemotePlaybackEngine implements PlaybackEngine {
   }
 
   private onRemoteState(s: RemotePlayerState) {
-    if (this.pending && s.uri === this.pending.uri) this.pending = null;
-    const trackChanged = s.uri !== this.state?.uri || (!!s.albumArt && !this.state?.albumArt);
+    const previous = this.state;
     this.state = s;
-    if (!s.isAd && !s.isEpisode && trackChanged) {
+    // Keep the report so a late initial snapshot cannot reattach the old song.
+    if (!isNativeSong(s)) {
+      this.opts.onSpotifyStateTrack?.(null);
+      this.stateListeners.forEach(cb => cb({ isPlaying: false, currentTime: 0, duration: 0 }));
+      return;
+    }
+    if (this.pending && s.uri === this.pending.uri) this.pending = null;
+    if (!previous || !isNativeSong(previous) || previous.uri !== s.uri ||
+        previous.artistUri !== s.artistUri || (s.albumArt && !previous.albumArt)) {
       this.opts.onSpotifyStateTrack?.({
         title: s.title,
         artist: s.artist,
+        appRemoteArtistUri: s.artistUri,
         album: s.album,
         albumArtUrl: s.albumArt ?? "",
         spotifyUri: s.uri,
@@ -135,7 +155,7 @@ export class AppRemotePlaybackEngine implements PlaybackEngine {
   /** Spotify only reports position on change; extrapolate between reports. */
   private emit() {
     const s = this.state;
-    if (!s) return;
+    if (!s || !isNativeSong(s)) return;
     const elapsed = s.isPaused ? 0 : Math.max(0, Date.now() - s.receivedAt);
     const posMs = Math.min(s.positionMs + elapsed, s.durationMs || Infinity);
     const out: PlaybackState = {

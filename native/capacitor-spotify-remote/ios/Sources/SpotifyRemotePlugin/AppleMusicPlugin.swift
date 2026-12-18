@@ -42,6 +42,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private let player = MPMusicPlayerController.systemMusicPlayer
     private var observing = false
+    private var hadItem = false
     private var artCache: [String: String] = [:]          // store id → art URL / data URL
     private var containers: [String: Any] = [:]           // "apple:album:…" → MusicKit item, for play()
 
@@ -196,10 +197,23 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func emitState() {
         DispatchQueue.main.async {
-            guard let state = self.currentState() else { return }
+            guard let state = self.currentState() else {
+                // A cleared queue must retire the last song in both Home and Listen.
+                // An empty player on startup has no previous credit to retire.
+                guard self.hadItem else { return }
+                self.hadItem = false
+                self.notifyListeners("playerState", data: [
+                    "id": "", "uri": "", "title": "", "artist": "", "album": "",
+                    "durationMs": 0, "positionMs": 0, "isPaused": true,
+                    "receivedAt": Date().timeIntervalSince1970 * 1000
+                ])
+                return
+            }
+            self.hadItem = true
             self.notifyListeners("playerState", data: state)
             // Art for catalog songs often isn't on the media item: look it up once.
-            if state["albumArt"] == nil, let id = state["id"] as? String, self.artCache[id] == nil {
+            if state["albumArt"] == nil, let id = state["id"] as? String,
+               !id.isEmpty, id != "0", self.artCache[id] == nil {
                 self.lookUpArt(id)
             }
         }
@@ -246,8 +260,12 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// "Recently played" plus Apple's personal recommendations, shaped like
     /// the Spotify plugin's sections so home renders both the same way.
-    /// Needs the MusicKit app service; resolves an empty list without it.
+    /// Prefer Apple’s personalized rows. Use local songs if no recent containers are available.
     @objc func getRecommended(_ call: CAPPluginCall) {
+        guard MusicAuthorization.currentStatus == .authorized else {
+            call.resolve(["sections": []])
+            return
+        }
         Task {
             var sections: [[String: Any]] = []
             var errors: [String] = []
@@ -260,6 +278,11 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
             } catch {
                 print("[AppleMusic] recently played failed:", error)
                 errors.append("recent: \(error)")
+            }
+            if sections.isEmpty, let row = await Task.detached(priority: .utility, operation: {
+                AppleLibraryRow.load()
+            }).value {
+                sections.append(row)
             }
             do {
                 let recs = try await MusicPersonalRecommendationsRequest().response().recommendations

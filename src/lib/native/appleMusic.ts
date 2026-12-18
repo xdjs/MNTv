@@ -38,7 +38,7 @@ interface AppleMusicPlugin {
   skipPrevious(): Promise<void>;
   seek(o: { positionMs: number }): Promise<void>;
   getState(): Promise<{ status: AppleMusicAuthStatus; state?: ApplePlayerState }>;
-  /** "Recently played" and Apple's picks. Empty without the MusicKit app service. */
+  /** "Recently played" and Apple's picks. Falls back to playable songs from this device's library. */
   getRecommended(): Promise<{ sections: RemoteContentSection[]; errors?: string[] }>;
   addListener(event: "playerState", cb: (s: ApplePlayerState) => void): Promise<PluginListenerHandle>;
 }

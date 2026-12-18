@@ -6,6 +6,7 @@ export interface RemotePlayerState {
   uri: string;
   title: string;
   artist: string;
+  artistUri?: string;
   album: string;
   albumUri: string;
   albumArt?: string;

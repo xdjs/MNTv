@@ -10,13 +10,32 @@ const turnover = { name: "Turnover", provider: "spotify", id: "0gLjJuczGWhqKVMmV
 
 export const appleArtists = new Map<string, ArtistCredit>([
   // Dutchyyy has a second, unbound Apple URL in a staging fixture.
-  // Only the particular recording verified below is usable for playback.
+  // Limit playback to the specific recordings verified below.
   ["158038", fleetwood],
   ["442727465", turnover],
   ["213181158", { name: "!!!", provider: "deezer", id: "2824" }],
   ["5970024", { name: "Bio Ritmo", provider: "deezer", id: "416544" }],
   ["1434846358", { name: "Star Moles", provider: "deezer", id: "99477362" }],
 ]);
+
+// Additional verified recordings from the reference artists. These are
+// identity checks only, never suggestions or story content. The artist ID
+// alone is insufficient for namesakes, alternate editions and duplicate rows.
+const recordings = new Map<string, ArtistCredit>([
+  ["1347421223:1460045044:QZARB1844151", { name: "Dutchyyy", provider: "spotify", id: "5RUy3e0zVDPXCvJCA3TUXi" }],
+  ["1753189852:1080037462:USA2P2020314", { name: "LATASHÁ", provider: "spotify", id: "2lW1SPnxy7JqGV84TcSINi" }],
+  ["1737327438:1005310754:GX8LD2499977", { name: "Sound of Fractures", provider: "spotify", id: "4syKpCOJEOnegH5QmuGnKk" }],
+  ["1813381532:1005310754:FR59R2345763", { name: "Sound of Fractures", provider: "spotify", id: "4syKpCOJEOnegH5QmuGnKk" }],
+  ["1880499070:1513734272:NL8RL2622115", { name: "Pete Rango", provider: "spotify", id: "3DmaZbBPnKSGnxYRpHobss" }],
+  ["6796128512:1438460511:QZNMZ2473224", { name: "TK", provider: "spotify", id: "4eYRKCNmvZlQlDThvkgwP1" }],
+  ["1825009045:1438460511:QZMWW2587703", { name: "TK", provider: "spotify", id: "4eYRKCNmvZlQlDThvkgwP1" }],
+  ["1817882147:1285279858:QZYFZ2418736", { name: "Rae Isla", provider: "spotify", id: "7dfrA1fYW7chYdftUxLnk5" }],
+  ["1748885223:1285279858:USLS52457301", { name: "Rae Isla", provider: "spotify", id: "7dfrA1fYW7chYdftUxLnk5" }],
+]);
+
+export function appleRecordingCredit(songId: string, artistId: string, isrc?: string) {
+  return recordings.get([songId, artistId, isrc].join(":")) ?? appleArtists.get(artistId);
+}
 
 const rumours = {
   credit: fleetwood, appleArtist: "158038", album: "Rumours",

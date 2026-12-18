@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { readAppleStorefront } from "@/lib/appleStorefront";
 import { sameLabel, type StoryRequest } from "./reader";
-import { appleArtists, stagingTracks } from "./stagingCatalog";
+import { appleRecordingCredit, stagingTracks } from "./stagingCatalog";
 
 export interface PlayingTrack {
   uri: string;
@@ -10,7 +10,7 @@ export interface PlayingTrack {
   album?: string;
   artistId?: string;
   // From the SDK or active remote player, only when the track URI matches.
-  spotifyCredit?: { id: string; name: string; title: string; album: string };
+  spotifyCredit?: { id: string; name: string; title: string; album: string; primaryOnly?: boolean };
 }
 
 const spotifyId = /^[A-Za-z0-9]{22}$/;
@@ -39,10 +39,10 @@ async function catalogTrack(id: string, apple: boolean, signal: AbortSignal,
   if (apple) {
     const artists = z.object({ data: z.tuple([z.object({ id: z.string().regex(appleId), type: z.literal("artists") })]) });
     const song = z.object({ id: z.literal(id), type: z.literal("songs"), relationships: z.object({ artists }),
-      attributes: z.object({ name: z.string(), artistName: z.string(), albumName: z.string() }) });
+      attributes: z.object({ name: z.string(), artistName: z.string(), albumName: z.string(), isrc: z.string().nullish() }) });
     const row = z.object({ data: z.tuple([song]) }).safeParse(json).data?.data[0];
     if (row) return { id: row.relationships.artists.data[0].id, name: row.attributes.artistName,
-      title: row.attributes.name, album: row.attributes.albumName };
+      title: row.attributes.name, album: row.attributes.albumName, isrc: row.attributes.isrc ?? undefined };
     return;
   }
   const artists = z.tuple([z.object({ id: z.string().regex(spotifyId), name: z.string() })]);
@@ -72,7 +72,14 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
   const item = (!apple && input.spotifyCredit) || await catalogTrack(id, apple, signal, getSpotifyToken);
   if (!item || signal.aborted || !matches(input, item.name, item.title, item.album)) return;
   if (input.artistId && input.artistId !== item.id) return;
-  const credit = apple ? appleArtists.get(item.id) : { provider: "spotify" as const, id: item.id, name: item.name };
+  if (!apple && !spotifyId.test(item.id)) return;
+  const credit = apple
+    ? appleRecordingCredit(id, item.id, "isrc" in item ? item.isrc : undefined)
+    : { provider: "spotify" as const, id: item.id, name: item.name };
   if (!credit || !sameLabel(credit.name, item.name)) return;
+  // App Remote gives one primary artist, not the full credits. For a song
+  // outside the reviewed examples, use only that artist's public feed. No
+  // track query also keeps this read out of automatic research.
+  if (!apple && input.spotifyCredit?.primaryOnly) return { credit };
   return { credit, track: item.title, album: item.album };
 }
