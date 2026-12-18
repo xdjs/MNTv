@@ -59,16 +59,19 @@ it("clears the staging card and its link as soon as the tester switches", async 
   expect(result.current.loading).toBe(true);
 });
 
-it("asks for research on staging and never on production", async () => {
-  vi.stubEnv("VITE_AUTO_ARTIST_STORIES", "true");
+it("asks for research by default on staging and again on production, unless the build turns it off", async () => {
   read.mockResolvedValue(gap);
   ask.mockResolvedValue("disabled");
-  const { result } = listening();
+  const { result, unmount } = listening();
   await waitFor(() => expect(ask).toHaveBeenCalledOnce());
   ask.mockClear();
-  read.mockClear();
   act(() => switchStoriesEnvironment("production"));
-  await waitFor(() => expect(result.current.status).toBe("Automatic research is off"));
-  expect(read).toHaveBeenCalled();
+  await waitFor(() => expect(ask).toHaveBeenCalledOnce());
+  expect(result.current.status).not.toBe("Automatic research is off");
+  unmount();
+  ask.mockClear();
+  vi.stubEnv("VITE_AUTO_ARTIST_STORIES", "false");
+  const off = listening();
+  await waitFor(() => expect(off.result.current.status).toBe("Automatic research is off"));
   expect(ask).not.toHaveBeenCalled();
 });

@@ -25,13 +25,16 @@ const slice = {
 async function run(
   responses: Response[],
   body: unknown = { artistId },
-  allowed = artistId,
+  allowed: string | undefined = artistId,
+  extra: Record<string, string> = {},
 ) {
   const env: Record<string, string> = {
     SUPABASE_URL: "https://auth.example.org",
     SUPABASE_ANON_KEY: "public",
     STORIES_STAGING_API_KEY: "test-key",
-    STORIES_STAGING_ARTISTS: allowed,
+    STORIES_PRODUCTION_API_KEY: "live-key",
+    ...(allowed === undefined ? {} : { STORIES_STAGING_ARTISTS: allowed }),
+    ...extra,
   };
   const requests: Request[] = [];
   const credentials: (RequestCredentials | undefined)[] = [];
@@ -115,6 +118,8 @@ Deno.test("rejects caller-selected origins, extra targets, missing activation an
       { artistId: "../x" },
       { artistId, track: "Song" },
       { artistId, origin: stage },
+      { artistId, environment: "preview" },
+      { artistId, environment: stage },
     ]
   ) {
     const result = await run([], body);
@@ -128,6 +133,28 @@ Deno.test("rejects caller-selected origins, extra targets, missing activation an
       throw Error("Gate failed");
     }
   }
+});
+
+Deno.test("research is on for every artist by default, and a switch or a list can still limit it", async () => {
+  const open = await run([Response.json(session), Response.json(empty)], { artistId }, undefined);
+  if (open.requests.length !== 3) throw Error("Default should be on");
+  const off = await run([], { artistId }, undefined, { STORIES_STAGING_RESEARCH: "off" });
+  if (off.data.outcome !== "disabled" || off.requests.length) throw Error("Switch failed");
+  const listed = await run([], { artistId, environment: "production" }, undefined, { STORIES_PRODUCTION_ARTISTS: jobId });
+  if (listed.data.outcome !== "disabled" || listed.requests.length) throw Error("List failed");
+});
+
+Deno.test("a production request goes to the production API with its own key and leaves the work to its scheduler", async () => {
+  const live = "https://api.musicnerd.net/api/artist/" + artistId + "/stories";
+  const { requests, data, status, tasks } = await run([
+    Response.json(session),
+    Response.json(empty),
+    Response.json({ status: "ok", jobId, alreadyRunning: false }, { status: 202 }),
+  ], { artistId, environment: "production" }, undefined);
+  if (status !== 202 || data.outcome !== "queued" || tasks !== 0) throw Error("Unexpected outcome");
+  if (requests.length !== 3 || requests[1].url !== live || requests[2].url !== live) throw Error("Wrong API");
+  if (requests[2].headers.get("x-api-key") !== "live-key") throw Error("Wrong key");
+  if (requests.some((r) => r.url.includes("staging"))) throw Error("Reached staging");
 });
 
 Deno.test("auth failure, failed reads and unverifiable feeds never reach Generate", async () => {

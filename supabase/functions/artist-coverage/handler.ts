@@ -1,6 +1,7 @@
 import { isStoryCoverageGap } from "../_shared/isStoryCoverageGap.ts";
 
 const stage = "https://musicnerd-api-staging.vercel.app";
+const origins = { staging: stage, production: "https://api.musicnerd.net" };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const headers = {
   "Access-Control-Allow-Origin": "*",
@@ -56,7 +57,7 @@ async function runStoryPhases(
   }
 }
 
-/** Authenticate at TV and call the existing artist-only Generate action on staging. */
+/** Authenticate at TV and call the existing artist-only Generate action on the chosen API. */
 export async function coverage(
   request: Request,
   env: (k: string) => string | undefined,
@@ -73,19 +74,28 @@ export async function coverage(
   if (!auth?.startsWith("Bearer ")) return reply(401);
   const input = await request.json().catch(() => null);
   const id = input?.artistId;
+  const environment = input?.environment ?? "staging";
   if (
-    typeof id !== "string" || !uuid.test(id) || Object.keys(input).length !== 1
+    typeof id !== "string" || !uuid.test(id) ||
+    !Object.hasOwn(origins, environment) ||
+    Object.keys(input).some((k) => k !== "artistId" && k !== "environment")
   ) return reply(400);
-  // A staging trial is opt-in by artist. Missing configuration cannot enable it.
-  const allowed = env("STORIES_STAGING_ARTISTS")?.split(",").map((s) =>
-    s.trim()
-  );
-  if (!allowed?.includes(id)) return reply(200, "disabled");
-  const key = env("STORIES_STAGING_API_KEY");
+  // Research is on for every artist. Each API can be switched off, or held
+  // to a list of artists. The caller picks an API by name, never by address.
+  const name = environment.toUpperCase();
+  if (env("STORIES_" + name + "_RESEARCH") === "off") {
+    return reply(200, "disabled");
+  }
+  const listed = env("STORIES_" + name + "_ARTISTS");
+  if (
+    listed !== undefined && !listed.split(",").map((s) => s.trim()).includes(id)
+  ) return reply(200, "disabled");
+  const key = env("STORIES_" + name + "_API_KEY");
   const url = env("SUPABASE_URL");
   const anon = env("SUPABASE_ANON_KEY");
   if (!key || !url || !anon) return reply(503);
-  const path = stage + "/api/artist/" + id + "/stories";
+  const origin = origins[environment as keyof typeof origins];
+  const path = origin + "/api/artist/" + id + "/stories";
   try {
     const user = await send(url + "/auth/v1/user", {
       headers: { Authorization: auth, apikey: anon },
@@ -127,7 +137,7 @@ export async function coverage(
     });
     if (result.status === 429) return reply(200, "limited");
     if (result.status !== 202) {
-      console.warn("Staging Stories rejected Generate", result.status);
+      console.warn("Stories rejected Generate", environment, result.status);
       return reply(503);
     }
     const { status, jobId, alreadyRunning } = await result.json();
@@ -136,7 +146,8 @@ export async function coverage(
       typeof alreadyRunning !== "boolean"
     ) return reply(503);
     if (alreadyRunning) return reply(200, "busy");
-    waitUntil(runStoryPhases(id, jobId, send));
+    // Production has its own scheduler. Only staging needs the job driven.
+    if (origin === stage) waitUntil(runStoryPhases(id, jobId, send));
     return reply(202, "queued");
   } catch {
     return reply(503);

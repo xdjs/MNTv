@@ -15,9 +15,10 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
   getSpotifyToken: () => Promise<string | null>, playing = false) {
   const environment = useStoriesEnvironment();
   const attempted = useRef({ staging: new Set<string>(), production: new Set<string>() });
-  // Research goes through the staging relay. A production read never asks.
-  const enabled = import.meta.env.VITE_AUTO_ARTIST_STORIES === "true" &&
-    import.meta.env.MNTV_BUILD_TARGET !== "production" && STAGING_STORIES && environment === "staging";
+  // First-play research is on wherever this reader runs, for the API being
+  // read. A build turns it off with VITE_AUTO_ARTIST_STORIES=false.
+  const enabled = import.meta.env.VITE_AUTO_ARTIST_STORIES !== "false" &&
+    import.meta.env.MNTV_BUILD_TARGET !== "production" && STAGING_STORIES;
   // The API is part of the identity, so a switch starts over like a new song.
   const key = input ? JSON.stringify([input, environment]) : "";
   // Once a submission starts, pausing must not abort the acknowledgement.

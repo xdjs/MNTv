@@ -35,9 +35,11 @@ The #157 staging build only reads the public feed. The follow-up uses the existi
 
 ### Trial controls
 
-- Deploy the TV function separately. It needs the normal TV authentication settings, a dedicated Music Nerd staging key in `STORIES_STAGING_API_KEY` and a comma-separated list of eligible artist UUIDs in `STORIES_STAGING_ARTISTS`. Leave the artist list absent to disable new requests. Use a separate, revocable, non-admin account for the key. The function fixes the upstream URL to staging.
-- Enable `VITE_AUTO_ARTIST_STORIES=true` for a staging trial build only. The default client is read-only. Both deployment settings and a matching staging host are required. The TV production build keeps its existing behavior.
-- The player attempts research once per artist while mounted. The server's existing job queue deduplicates concurrent requests. These controls do not enforce a dollar budget. After a one-artist test, clear the allowed list. Confirm the final grouped read, including when zero drafts passed the source check. Do not repeat Generate to force a result.
+- Deploy the TV function separately. It needs the normal TV authentication settings and one Music Nerd key per API: `STORIES_STAGING_API_KEY` and `STORIES_PRODUCTION_API_KEY`. Use a separate, revocable, non-admin account for each key. The function accepts an API by name (`staging` or `production`) and fixes both upstream addresses itself.
+- First-play research is on by default for every artist, on whichever API the app is reading (Pete, 2026-12-18). Set `STORIES_STAGING_RESEARCH=off` or `STORIES_PRODUCTION_RESEARCH=off` on the function to stop new requests for that API. Set `STORIES_STAGING_ARTISTS` or `STORIES_PRODUCTION_ARTISTS` to a comma-separated list of artist UUIDs to limit it to those artists. A missing key disables that API.
+- A build turns the client side off with `VITE_AUTO_ARTIST_STORIES=false`. The public TV production build has no Stories reader and never asks.
+- On staging the function drives the job itself. On production it queues the job and the API's own scheduler runs it.
+- The player attempts research once per artist while mounted. The server's existing job queue deduplicates concurrent requests. These controls do not enforce a dollar budget: the only limits are one job per artist and the API's own rate limit. Confirm the final grouped read, including when zero drafts passed the source check. Do not repeat Generate to force a result.
 - Run `npm test` and `deno test --no-lock supabase/functions/artist-coverage` for simulated transports. Before release, confirm a real empty artist, a saved card, a competing request, a failed read and the same ID and citation across Web and playback. Production needs production routing, separate credentials, a production-built candidate and explicit approval.
 
 ## Scope
@@ -100,9 +102,8 @@ Check the following on a phone before distribution.
 
 The shared reader uses a single story feed. Saves in this build are local
 to the review session. The app uses the existing TV session for protected
-routes and keeps the music service on the phone. Staging defaults to
-reading existing stories. Research still requires the explicit settings
-above and only ever runs against staging. A TestFlight upload does not
+routes and keeps the music service on the phone. Research on first play follows the settings
+above, on the API the app is reading. A TestFlight upload does not
 deploy server code. Use the separate
 production build and approval process for a public web release.
 
