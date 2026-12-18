@@ -138,3 +138,23 @@ it("shows the disabled state under the cover without simulating research", async
   expect(result.current.status).toBe("Research is off for this artist");
   expect(result.current.researching).toBe(false);
 });
+
+it("discards a late read when a non-song replaces a paused song before its first play", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("VITE_AUTO_ARTIST_STORIES", "true");
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { release = resolve; });
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(listing)).mockReturnValueOnce(pending);
+  vi.stubGlobal("fetch", fetch);
+  const { result, rerender } = renderHook((available: boolean) =>
+    usePlaybackStories(track.uri, available ? track : null, token, false), { initialProps: true });
+  await tick();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  rerender(false);
+  expect(fetch.mock.calls[1][1].signal.aborted).toBe(true);
+  release(Response.json({ ...empty, stories: { ...empty.stories, artist: [story] } }));
+  await tick();
+  expect(result.current.nuggets).toEqual([]);
+  expect(result.current.sources.size).toBe(0);
+  expect(auth.invoke).not.toHaveBeenCalled();
+});

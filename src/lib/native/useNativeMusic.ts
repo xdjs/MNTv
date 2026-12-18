@@ -5,6 +5,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { SpotifyRemote, configureSpotifyRemote, type RemoteContentSection } from "./spotifyRemote";
 import { AppleMusic, rememberAppleStorefront, type AppleMusicStatus } from "./appleMusic";
 
+import { isNativeSong } from "./isNativeSong";
 import type { NativeService } from "./service";
 export { readChosenService, saveChosenService, useChosenService, type NativeService } from "./service";
 
@@ -99,13 +100,13 @@ export function useNativeMusic(service: NativeService | null, showRecommendation
       SpotifyRemote.getState().then(s => {
         if (!active) return;
         setSpotifyInstalled(s.installed);
-        if (!receivedEvent && s.state && !s.state.isAd && !s.state.isEpisode) onState(s.state);
+        if (!receivedEvent && s.state && isNativeSong(s.state)) onState(s.state);
         if (s.connected) loadRows();
       }).catch(() => {});
       listen(SpotifyRemote.addListener("playerState", s => {
         if (!active) return;
         receivedEvent = true;
-        if (s.isAd || s.isEpisode) setNowPlaying(null);
+        if (!isNativeSong(s)) setNowPlaying(null);
         else onState(s);
       }));
       listen(SpotifyRemote.addListener("connection", e => { if (e.status === "connected") loadRows(); }));
@@ -116,7 +117,7 @@ export function useNativeMusic(service: NativeService | null, showRecommendation
         rememberAppleStorefront(st);
         if (st.status !== "authorized") return;
         AppleMusic.getState().then(({ state }) => {
-          if (active && !receivedEvent && state?.uri) onState({ ...state, canSkipNext: true });
+          if (active && !receivedEvent && state && isNativeSong(state)) onState({ ...state, canSkipNext: true });
         }).catch(() => {});
         if (showRecommendations) AppleMusic.getRecommended().then(({ sections }) => {
           if (active) setSections(sections);
@@ -127,7 +128,7 @@ export function useNativeMusic(service: NativeService | null, showRecommendation
       listen(AppleMusic.addListener("playerState", s => {
         if (!active) return;
         receivedEvent = true;
-        if (s.uri) onState({ ...s, canSkipNext: true });
+        if (isNativeSong(s)) onState({ ...s, canSkipNext: true });
         else setNowPlaying(null);
       }));
     }

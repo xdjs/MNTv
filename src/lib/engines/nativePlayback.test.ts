@@ -57,3 +57,48 @@ it("keeps the App Remote primary artist distinct from a verified single-artist r
     engine.cleanup();
   }
 });
+
+it.each([
+  { name: "advertisement", isAd: true, isEpisode: false, uri: song.uri },
+  { name: "episode", isAd: false, isEpisode: true, uri: "spotify:episode:podcast" },
+  { name: "no track", isAd: false, isEpisode: false, uri: "" },
+])("clears the Spotify credit and song clock for $name, then accepts the same song again", async invalid => {
+  vi.useFakeTimers();
+  const credit = vi.fn(), clock = vi.fn();
+  const engine = new AppRemotePlaybackEngine({ onSpotifyStateTrack: credit });
+  engine.onStateChange(clock);
+  try {
+    await engine.init();
+    const emit = vi.mocked(SpotifyRemote.addListener).mock.calls[0][1] as (state: unknown) => void;
+    const paused = { ...song, positionMs: 0, isPaused: true, receivedAt: Date.now() };
+    emit(paused);
+    expect(credit).toHaveBeenLastCalledWith(expect.objectContaining({ spotifyUri: song.uri }));
+    emit({ ...song, ...invalid, receivedAt: Date.now(), positionMs: 400 });
+    expect(credit).toHaveBeenLastCalledWith(null);
+    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0 });
+    vi.advanceTimersByTime(1000);
+    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0 });
+    emit(paused);
+    expect(credit).toHaveBeenLastCalledWith(expect.objectContaining({ spotifyUri: song.uri }));
+  } finally { engine.cleanup(); }
+});
+
+it("invalidates Apple's song when an item has no catalog URI, including a cleared queue", async () => {
+  vi.useFakeTimers();
+  const credit = vi.fn(), clock = vi.fn();
+  vi.mocked(AppleMusic.addListener).mockResolvedValueOnce({ remove: vi.fn() });
+  const engine = new AppleNativePlaybackEngine({ onSpotifyStateTrack: credit });
+  engine.onStateChange(clock);
+  try {
+    await engine.init();
+    const emit = vi.mocked(AppleMusic.addListener).mock.calls[0][1];
+    const paused = { ...song, id: "1493926984", uri: "apple:song:1493926984", isPaused: true, positionMs: 0, receivedAt: Date.now() };
+    emit(paused);
+    emit({ ...paused, id: "", uri: "", isPaused: false, positionMs: 350 });
+    expect(credit).toHaveBeenLastCalledWith(null);
+    vi.advanceTimersByTime(1000);
+    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0 });
+    emit(paused);
+    expect(credit).toHaveBeenLastCalledWith(expect.objectContaining({ spotifyUri: paused.uri }));
+  } finally { engine.cleanup(); }
+});

@@ -10,12 +10,13 @@
 // Apple Music continues its own queue.
 import type { PluginListenerHandle } from "@capacitor/core";
 import type { PlaybackEngine, PlaybackState } from "./types";
+import { isNativeSong } from "@/lib/native/isNativeSong";
 import type { SpotifyStateTrack } from "./SpotifyPlaybackEngine";
 import { AppleMusic, rememberAppleStorefront, type ApplePlayerState } from "@/lib/native/appleMusic";
 
 export interface AppleNativeEngineOptions {
   onReady?: () => void;
-  onSpotifyStateTrack?: (track: SpotifyStateTrack) => void;
+  onSpotifyStateTrack?: (track: SpotifyStateTrack | null) => void;
   /** No Apple Music subscription, or permission not given. */
   onCannotPlay?: (reason: "permission" | "subscription") => void;
   onError?: (message: string) => void;
@@ -106,9 +107,16 @@ export class AppleNativePlaybackEngine implements PlaybackEngine {
   onTrackEnd(): () => void { return () => {}; }
 
   private onNativeState(s: ApplePlayerState) {
-    const trackChanged = s.uri !== this.state?.uri || (!!s.albumArt && !this.state?.albumArt);
+    const previous = this.state;
     this.state = s;
-    if (s.uri && trackChanged) {
+    // Keep the report so a late initial snapshot cannot reattach the old song.
+    if (!isNativeSong(s)) {
+      this.opts.onSpotifyStateTrack?.(null);
+      this.stateListeners.forEach(cb => cb({ isPlaying: false, currentTime: 0, duration: 0 }));
+      return;
+    }
+    if (!previous || !isNativeSong(previous) || previous.uri !== s.uri ||
+        (s.albumArt && !previous.albumArt)) {
       this.opts.onSpotifyStateTrack?.({
         title: s.title,
         artist: s.artist,
@@ -123,7 +131,7 @@ export class AppleNativePlaybackEngine implements PlaybackEngine {
 
   private emit() {
     const s = this.state;
-    if (!s) return;
+    if (!s || !isNativeSong(s)) return;
     const elapsed = s.isPaused ? 0 : Math.max(0, Date.now() - s.receivedAt);
     const posMs = Math.min(s.positionMs + elapsed, s.durationMs || Infinity);
     const out: PlaybackState = { isPlaying: !s.isPaused, currentTime: posMs / 1000, duration: s.durationMs / 1000 };

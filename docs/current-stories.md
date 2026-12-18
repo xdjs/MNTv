@@ -86,6 +86,15 @@ Check the following on a phone before distribution.
    switch and that a delayed response from the old service cannot replace
    the new song. Check logout and a second launch. Confirm Spotify sign-in
    returns to the same MNTV app and that only one icon is installed.
+5. Skip to a different song in the first two seconds. Pause the second
+   song while the first read is still in flight. Its story and source
+   must match the second song, even after the first response arrives.
+   A delayed report from the old player must never restart the old song.
+6. Check a Spotify ad or episode, a local Apple Music item without a
+   catalog ID and a cleared Apple Music queue. The old card, source,
+   cover and progress should clear together. The app waits for a song
+   and offers **Back to Home**. Returning to the song should load its
+   current stories without forcing playback or starting research on a pause.
 
 The shared reader uses a single story feed. Saves in this build are local
 to the review session. The app uses the existing TV session for protected

@@ -23,6 +23,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 const ImmersiveNuggetView = lazy(() => import("@/components/immersive/ImmersiveNuggetView"));
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { isPlayingRecording } from "@/lib/stories/isPlayingRecording";
+import { usePlaybackFollow } from "@/hooks/usePlaybackFollow";
 import { usePlaybackStories } from "@/hooks/usePlaybackStories";
 import { isSafeUrl } from "@/lib/urlSafety";
 import { STAGING_STORIES } from "@/lib/stories/reader";
@@ -491,35 +492,24 @@ export default function Listen() {
     return () => setExternalListenMode(false);
   }, [setExternalListenMode]);
 
-  // Navigate when Spotify plays a different track (e.g. user changed song on phone).
-  // IMPORTANT: Only depend on spotifyStateTrack changes, NOT player.currentTrackUri.
-  // Otherwise loadTrack (which sets currentTrackUri) causes the effect to fire while
-  // the SDK still reports the OLD track, creating a false "external skip" → bounce loop.
-  // Also require isPlaying — when loadTrack pauses the old track, the SDK fires a state
-  // change for the OLD track (paused). Without the isPlaying guard, this is misinterpreted
-  // as an external skip, causing a false redirect back to the old track's page.
-  useEffect(() => {
-    if (!spotifyStateTrack) return;
-    if (isNavigatingRef.current) return;
-    if (!isPlaying) return;
-    if (!player.currentTrackUri) return;
-    // Suppress during the brief window after a track load where the SDK still
-    // reports the OLD track — prevents false redirect back to the previous track.
-    if (Date.now() - trackLoadTimestampRef.current < 2000) return;
-    if (spotifyStateTrack.spotifyUri === player.currentTrackUri) return;
-    // Also skip if the SDK is reporting what we're about to load (route resolved but loadTrack pending)
-    if (trackUri && spotifyStateTrack.spotifyUri === trackUri) return;
-    console.log(`[Listen] Spotify track changed externally: "${spotifyStateTrack.artist} - ${spotifyStateTrack.title}"`);
-    isNavigatingRef.current = true;
-    const newRoute = `/listen/real::${encodeURIComponent(spotifyStateTrack.artist)}::${encodeURIComponent(spotifyStateTrack.title)}::${encodeURIComponent(spotifyStateTrack.album)}::${encodeURIComponent(spotifyStateTrack.spotifyUri)}`;
-    navigate(newRoute);
-  }, [spotifyStateTrack?.spotifyUri, isPlaying]);
+  const uri = realTrackMeta?.trackUri || trackUri;
+  const playbackConflict = usePlaybackFollow({
+    route: uri, loaded: player.currentTrackUri,
+    reported: isExternalListenMode ? undefined : spotifyStateTrack,
+    playing: isPlaying, navigating: isNavigatingRef, navigate,
+  });
 
   // Fading state for overlay transitions
   const [fadingIn, setFadingIn] = useState(false);
 
+  const waitingForSong = STAGING_STORIES && isNativeApp() && !isExternalListenMode && spotifyStateTrack === null;
+
   // Set track metadata on the global player
   useEffect(() => {
+    if (waitingForSong) {
+      player.setCurrentTrack(null);
+      return;
+    }
     if (!track) return;
     player.setCurrentTrack({
       trackId,
@@ -529,7 +519,7 @@ export default function Listen() {
       album: track.album,
       trackUri: trackUri || undefined,
     });
-  }, [track?.title, track?.artist, trackId, trackUri, effectiveCoverArt]);
+  }, [track?.title, track?.artist, trackId, trackUri, effectiveCoverArt, waitingForSong]);
 
   // Load track into global player when sources resolve
   // Skip if the same track is already playing (e.g. returning from Browse via mini-player)
@@ -577,11 +567,9 @@ export default function Listen() {
   const activeCredit = isExternalListenMode ? externalPlayback : spotifyStateTrack;
   const remoteArtist = !isExternalListenMode ? spotifyStateTrack?.appRemoteArtistUri : undefined;
   const artistUri = activeCredit?.artistUri || remoteArtist;
-  const uri = realTrackMeta?.trackUri || trackUri;
   const syncConflict = isExternalListenMode
     ? !activeCredit?.spotifyUri || activeCredit.spotifyUri !== uri
-    : isPlaying && ((player.currentTrackUri && player.currentTrackUri !== uri) ||
-      (activeCredit?.spotifyUri && activeCredit.spotifyUri !== uri));
+    : playbackConflict;
   const published = usePlaybackStories(trackId, STAGING_STORIES && track && uri && !syncConflict ? {
     uri, artist: track.artist, title: track.title, album: track.album, artistId: track.artistId,
     spotifyCredit: uri.startsWith("spotify:track:") && activeCredit?.spotifyUri === uri && artistUri?.startsWith("spotify:artist:") ? {
@@ -1066,7 +1054,7 @@ export default function Listen() {
   // Skip during the brief window after a track load — let PlayerContext's
   // autoplay effect handle it via the Spotify API to avoid resuming the old track.
   useEffect(() => {
-    if (!isExternalListenMode && trackUri && player.currentTrackUri === trackUri) {
+    if (!isNativeApp() && !isExternalListenMode && trackUri && player.currentTrackUri === trackUri) {
       // 2s guard: after a fresh track load, let PlayerContext's autoplay
       // handle playback via the Spotify API. Calling resume() too early
       // would briefly play the OLD track. On very slow SDK loads (>2s)
@@ -1093,7 +1081,8 @@ export default function Listen() {
   useEffect(() => { if (isPlaying) hasEverPlayedRef.current = true; }, [isPlaying]);
 
   useEffect(() => {
-    if (isExternalListenMode || !trackUri) return;
+    // Native players own their queues. Never auto-resume a pause, ad or a different item.
+    if (isNativeApp() || isExternalListenMode || !trackUri) return;
     // Same respect-user-pause gate as the auto-resume effect above.
     // The safety-net is for "track never started after fresh load,
     // retry play()" — not for re-mounts where the user deliberately
@@ -1329,7 +1318,23 @@ export default function Listen() {
   }, [dismissedNuggets, nuggetPositionMap]);
 
   // Must be called unconditionally — before any early returns
-  useThemeSync(effectiveCoverArt || "", tier);
+  useThemeSync(waitingForSong ? "" : effectiveCoverArt, tier);
+
+  if (waitingForSong) {
+    return (
+      <PageTransition>
+        <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-black px-6 text-white">
+          <MusicNerdLogo size={80} className="opacity-90" />
+          <p role="status" className="text-sm text-white/60">
+            Waiting for a song from {isAppleMusicUser ? "Apple Music" : "Spotify"}
+          </p>
+          <button onClick={() => navigate("/browse")} className="h-12 rounded-full bg-primary px-8 text-[15px] font-bold text-black">
+            Back to Home
+          </button>
+        </div>
+      </PageTransition>
+    );
+  }
 
   if (!track) {
     return (
