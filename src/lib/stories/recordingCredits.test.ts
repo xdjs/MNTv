@@ -79,10 +79,31 @@ it("matches a song credited to an artist and their band to the artist", async ()
   const prince = { id: "5a2EaR3hamoenG9rDuVn8j", name: "Prince" };
   lookup.mockResolvedValue(prince);
   expect(await resolve(kiss)).toEqual({ credit: { provider: "spotify", ...prince }, track: "Kiss", album: "Parade" });
-  for (const artistName of ["Prince, The Revolution", "Prince feat. Sheila E.", "Prince and The New Power Generation"]) {
+  for (const artistName of ["Prince, The Revolution", "Prince feat. Sheila E.", "Prince and The New Power Generation",
+    "The Revolution & Prince", "Sheila E. x Prince", "Sheila E., Prince & The Revolution"]) {
     expect((await resolve({ ...kiss, attributes: { ...kiss.attributes, artistName } }))?.credit.id).toBe(prince.id);
   }
-  for (const artistName of ["Princess Nokia", "The Revolution & Prince", "Prince's Friends"]) {
+  for (const artistName of ["Princess Nokia", "Prince's Friends", "The Princes & The Revolution"]) {
     expect(await resolve({ ...kiss, attributes: { ...kiss.attributes, artistName } })).toBeUndefined();
   }
+});
+
+it("matches a shared Apple song opened from one of its artists' pages", async () => {
+  const shared = {
+    id: "1700000001", type: "songs",
+    attributes: { name: "Better", artistName: "Ty Symph & Pete Rango", albumName: "Better - Single", isrc: "QZES72300001" },
+    relationships: { artists: { data: [{ id: "1500000001", type: "artists" }, { id: "1500000002", type: "artists" }] } },
+  };
+  const first = { id: "5a2EaR3hamoenG9rDuVn8j", name: "Ty Symph" };
+  lookup.mockResolvedValue(first);
+  const read = (artist: string, artistId?: string) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ data: [shared] })));
+    return playbackRequest({ uri: "apple:song:" + shared.id, title: "Better", album: "Better - Single", artist, artistId },
+      new AbortController().signal, async () => null);
+  };
+  const expected = { credit: { provider: "spotify", ...first }, track: "Better", album: "Better" };
+  expect(await read("Pete Rango", "1500000002")).toEqual(expected);
+  expect(await read("Ty Symph")).toEqual(expected);
+  expect(await read("Pete")).toBeUndefined();
+  expect(await read("Pete Rango", "1500000009")).toBeUndefined();
 });

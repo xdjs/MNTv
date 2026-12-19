@@ -33,7 +33,7 @@ it("requires the exact catalog recording and an unambiguous, consistent artist c
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   for (const response of [
-    { ...track, id: "w".repeat(22) }, { ...track, artists: [artist, artist] },
+    { ...track, id: "w".repeat(22) }, { ...track, artists: [] },
     { ...track, name: "Another song" }, { ...track, album: { name: "Other" } },
   ]) {
     fetch.mockResolvedValueOnce(Response.json(response));
@@ -58,4 +58,19 @@ it("allows only the confirmed artist feed for a Spotify App Remote primary credi
   expect(await read({ ...credit, title: "Humming (Live)" })).toBeUndefined();
   expect(await read({ ...credit, id: "invalid" })).toBeUndefined();
   expect(await playbackRequest({ ...song, artistId: "x".repeat(22), spotifyCredit: credit }, signal, token)).toBeUndefined();
+});
+
+it("gives a Spotify song with several artists to the first one, from any of their pages", async () => {
+  const id = "z".repeat(22), first = { name: "Drake", id: "q".repeat(22) }, guest = { name: "Future", id: "r".repeat(22) };
+  const input = { uri: "spotify:track:" + id, title: "Song", artist: first.name, album: "Album" };
+  const track = { type: "track", id, name: input.title, album: { name: input.album }, artists: [first, guest] };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(track)));
+  const read = (change: object) => playbackRequest({ ...input, ...change }, signal, async () => "test");
+  const expected = { credit: { provider: "spotify", ...first }, track: "Song", album: "Album" };
+  expect(await read({})).toEqual(expected);
+  expect(await read({ artistId: first.id })).toEqual(expected);
+  expect(await read({ artist: guest.name, artistId: guest.id })).toEqual(expected);
+  expect(await read({ artist: "Futures" })).toBeUndefined();
+  expect(await read({ artist: "Drake, Future" })).toBeUndefined();
+  expect(await read({ artistId: "x".repeat(22) })).toBeUndefined();
 });

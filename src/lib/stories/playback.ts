@@ -17,16 +17,16 @@ export interface PlayingTrack {
 const spotifyId = /^[A-Za-z0-9]{22}$/;
 const appleId = /^[1-9]\d{0,19}$/;
 
-// "Prince & The Revolution" is Prince's recording: Apple writes the band or
-// guest into the artist name, where Spotify credits them after the artist.
-// The name has to end there, so "Princess Nokia" is never "Prince".
-function leads(credited: string, name: string) {
-  const [full, lead] = [credited, name].map(s => s.normalize("NFC").trim().toLowerCase().replace(/\s+/g, " "));
-  return !!lead && full.startsWith(lead) && /^ ?(&|,|and |with |feat\.? |featuring |x |\+)/.test(full.slice(lead.length));
+// A shared credit lists its artists in one name ("Prince & The Revolution",
+// "A, B & C", "A feat. B"). An artist is on it only under their whole name,
+// so "Princess Nokia" never names "Prince".
+function names(credited: string, name: string) {
+  const parts = credited.split(/\s*[&,+/]\s*|\s+(?:and|with|feat\.?|featuring|x|vs\.?)\s+/i);
+  return sameLabel(credited, name) || parts.some(part => sameLabel(part, name));
 }
 
-function matches(input: PlayingTrack, name: string, title: string, album?: string) {
-  return sameLabel(input.artist, name) && sameLabel(input.title, title) &&
+function matches(input: PlayingTrack, name: string, title: string, album?: string, shared = false) {
+  return (sameLabel(input.artist, name) || shared && names(name, input.artist)) && sameLabel(input.title, title) &&
     (!input.album || !!album && sameLabel(input.album, album));
 }
 
@@ -51,14 +51,16 @@ async function catalogTrack(id: string, apple: boolean, signal: AbortSignal,
       attributes: z.object({ name: z.string(), artistName: z.string(), albumName: z.string(), isrc: z.string().nullish() }) });
     const row = z.object({ data: z.tuple([song]) }).safeParse(json).data?.data[0];
     if (row) return { id: row.relationships.artists.data[0].id, name: row.attributes.artistName,
-      shared: row.relationships.artists.data.length > 1,
+      shared: row.relationships.artists.data.length > 1, ids: row.relationships.artists.data.map(artist => artist.id),
       title: row.attributes.name, album: row.attributes.albumName, isrc: row.attributes.isrc ?? undefined };
     return;
   }
-  const artists = z.tuple([z.object({ id: z.string().regex(spotifyId), name: z.string() })]);
+  // Several artists on a song: it is the first one's recording, as on Apple Music.
+  const artists = z.array(z.object({ id: z.string().regex(spotifyId), name: z.string() })).min(1);
   const row = z.object({ id: z.literal(id), type: z.literal("track"), artists, name: z.string(),
     album: z.object({ name: z.string() }) }).safeParse(json).data;
-  if (row) return { ...row.artists[0], title: row.name, album: row.album.name };
+  if (row) return { ...row.artists[0], credited: row.artists, ids: row.artists.map(artist => artist.id),
+    title: row.name, album: row.album.name };
 }
 
 /** A supplied artist ID is a consistency check, never proof of a recording credit. */
@@ -80,8 +82,12 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
   }
 
   const item = (!apple && input.spotifyCredit) || await catalogTrack(id, apple, signal, getSpotifyToken);
-  if (!item || signal.aborted || !matches(input, item.name, item.title, item.album)) return;
-  if (input.artistId && input.artistId !== item.id) return;
+  if (!item || signal.aborted) return;
+  // The page a song was opened from may name any artist on a shared credit.
+  const credited = "credited" in item ? item.credited : [];
+  const opened = credited.find(artist => sameLabel(input.artist, artist.name));
+  if (!matches(input, opened?.name ?? item.name, item.title, item.album, apple)) return;
+  if (input.artistId && input.artistId !== item.id && !("ids" in item && item.ids.includes(input.artistId))) return;
   if (!apple && !spotifyId.test(item.id)) return;
   const isrc = "isrc" in item ? item.isrc : undefined;
   // A reviewed binding is for one artist's own recording, never a shared credit.
@@ -92,7 +98,7 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
   const credit = apple
     ? reviewedCredit ?? (found && spotifyId.test(found.id) ? { provider: "spotify" as const, id: found.id, name: found.name } : undefined)
     : { provider: "spotify" as const, id: item.id, name: item.name };
-  if (!credit || !(sameLabel(credit.name, item.name) || found && leads(item.name, credit.name))) return;
+  if (!credit || !(sameLabel(credit.name, item.name) || found && names(item.name, credit.name))) return;
   // Apple adds these to the album name. Music Nerd's album titles have neither.
   if (found) return { credit, track: item.title, album: item.album.replace(/ - (Single|EP)$/, "") };
   // App Remote gives one primary artist, not the full credits. For a song
