@@ -37,17 +37,28 @@ export async function followEmptyFeed(
       apply({ stories: [], generating: true });
     }
     attempted.add(gap.artistId);
+    // A story is shown as soon as it is saved, while the job writes the rest.
+    // The API lists newest first. Stories already on screen keep their place
+    // and later ones join behind them, so the card being read never moves.
+    const shown: string[] = [];
     for (let poll = 0; poll < 30; poll++) {
       await waitForStoryPoll(signal, poll < 12 ? 5000 : 10000);
       if (signal.aborted) return;
       const current = await withStoryDeadline(signal, gap.refresh);
       if (signal.aborted) return;
-      if (!current.gap || !current.generating) {
-        apply(current.gap ? { ...current, research: "finished" } : current);
+      if (current.gap) {
+        if (current.generating) continue;
+        apply({ ...current, research: "finished" });
         return;
       }
+      const place = (id: string) => shown.includes(id) ? shown.indexOf(id) : shown.length;
+      const stories = [...current.stories].sort((a, b) => place(a.id) - place(b.id));
+      const added = stories.some(story => !shown.includes(story.id));
+      shown.splice(0, shown.length, ...stories.map(story => story.id));
+      if (added || !current.generating) apply({ ...current, stories });
+      if (!current.generating) return;
     }
-    if (!signal.aborted) apply({ stories: [], generating: false, delayed: true });
+    if (!signal.aborted && !shown.length) apply({ stories: [], generating: false, delayed: true });
   } catch {
     if (!signal.aborted) apply(null);
   }

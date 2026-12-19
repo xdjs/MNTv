@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { storyStatus } from "./storyStatus";
 import { isStoryReview, readArtistUpdates, readStories, storySource, type StoryRequest } from "./reader";
 
 const id = "aaaaaaaa-0000-4000-8000-aaaaaaaaaaaa";
@@ -63,6 +64,13 @@ describe("public Stories reader", () => {
     expect(stories[0].imageUrl).toBeUndefined();
   });
 
+  it("says the artist is missing, not the recording, when Music Nerd has no such artist", async () => {
+    serve({}, []);
+    const feed = await readStories(request, signal);
+    expect(feed).toEqual({ stories: [], generating: false, missing: true });
+    expect(storyStatus(feed)).toBe("This artist isn’t on Music Nerd yet");
+    expect(storyStatus({ stories: [], generating: false, unmatched: true })).toBe("Couldn’t identify this recording");
+  });
   it("does not invent a story on empty or CTA-only responses", async () => {
     serve({ artist: [{ ...support, source }, support, null, { ...story, text: " " }] });
     expect((await readStories(request, signal)).stories).toEqual([]);

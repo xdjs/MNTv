@@ -19,14 +19,15 @@ it("asks the staging relay while the app reads staging", async () => {
   tv.getSession.mockResolvedValue({ data: { session: { user: { id: "listener" } } } });
   tv.invoke.mockResolvedValue({ data: { outcome: "queued" } });
   expect(await requestArtistCoverage(artistId, signal)).toBe("queued");
-  expect(tv.invoke).toHaveBeenCalledExactlyOnceWith("artist-coverage", { body: { artistId }, signal });
+  expect(tv.invoke).toHaveBeenCalledExactlyOnceWith("artist-coverage", { body: { artistId, environment: "staging" }, signal });
 });
 
-it("never asks for research while the app reads production", async () => {
+it("asks the same relay for production research while the app reads production", async () => {
   switchStoriesEnvironment("production");
-  expect(await requestArtistCoverage(artistId, signal)).toBe("disabled");
-  expect(tv.getSession).not.toHaveBeenCalled();
-  expect(tv.invoke).not.toHaveBeenCalled();
+  tv.getSession.mockResolvedValue({ data: { session: { user: { id: "listener" } } } });
+  tv.invoke.mockResolvedValue({ data: { outcome: "queued" } });
+  expect(await requestArtistCoverage(artistId, signal)).toBe("queued");
+  expect(tv.invoke).toHaveBeenCalledExactlyOnceWith("artist-coverage", { body: { artistId, environment: "production" }, signal });
 });
 
 it("stops when the tester switches while the session is still loading", async () => {

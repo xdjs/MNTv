@@ -47,7 +47,7 @@ it("waits for actual listening, sends the UUID alone and picks up a saved card w
   await tick();
   expect(result.current.generating).toBe(true);
   expect(result.current.status).toBe("MusicNerd is researching");
-  expect(auth.invoke).toHaveBeenCalledExactlyOnceWith("artist-coverage", { body: { artistId }, signal: expect.any(AbortSignal) });
+  expect(auth.invoke).toHaveBeenCalledExactlyOnceWith("artist-coverage", { body: { artistId, environment: "staging" }, signal: expect.any(AbortSignal) });
   fetch.mockResolvedValueOnce(Response.json({ ...empty, stories: { ...empty.stories, artist: [story] } }));
   await tick(5001);
   expect(result.current.nuggets[0].id).toBe("stories:" + story.id);

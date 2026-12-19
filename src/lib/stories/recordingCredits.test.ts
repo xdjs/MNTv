@@ -1,9 +1,15 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { playbackRequest } from "./playback";
+import { spotifyRecordingArtist } from "./spotifyRecordingArtist";
 
 vi.mock("@/hooks/useAppleMusicToken", () => ({ fetchAppleDeveloperToken: async () => "test" }));
 vi.mock("@/lib/appleStorefront", () => ({ readAppleStorefront: () => "us" }));
-afterEach(() => vi.unstubAllGlobals());
+vi.mock("./spotifyRecordingArtist", () => ({ spotifyRecordingArtist: vi.fn() }));
+const lookup = vi.mocked(spotifyRecordingArtist);
+afterEach(() => {
+  vi.unstubAllGlobals();
+  lookup.mockReset();
+});
 
 const song = {
   id: "1753189852", type: "songs",
@@ -29,4 +35,54 @@ it("binds the reviewed Apple recording to its verified artist without trusting s
   expect(await resolve({ ...song, attributes: { ...song.attributes, artistName: "LATASHA" } })).toBeUndefined();
   expect(await resolve({ ...song, relationships: { artists: { data: [{ id: "442727466", type: "artists" }] } } })).toBeUndefined();
   expect(await resolve({ ...song, relationships: { artists: { data: Array(2).fill(song.relationships.artists.data[0]) } } })).toBeUndefined();
+});
+
+const untitled = {
+  id: "1440756421", type: "songs",
+  attributes: { name: "Untitled (How Does It Feel)", artistName: "D'Angelo", albumName: "Voodoo", isrc: "USVI20000529" },
+  relationships: { artists: { data: [{ id: "92091", type: "artists" }] } },
+};
+
+it("matches any Apple Music song to the one Spotify artist credited on the same recording", async () => {
+  lookup.mockResolvedValue({ id: "336vr2M3Va0FjyvB55lJEd", name: "D'Angelo" });
+  expect(await resolve(untitled)).toEqual({
+    credit: { name: "D'Angelo", provider: "spotify", id: "336vr2M3Va0FjyvB55lJEd" },
+    track: "Untitled (How Does It Feel)", album: "Voodoo",
+  });
+  expect(lookup).toHaveBeenCalledWith("USVI20000529", expect.any(AbortSignal));
+});
+
+it("drops Apple's single and EP suffix from the album it asks stories for", async () => {
+  lookup.mockResolvedValue({ id: "336vr2M3Va0FjyvB55lJEd", name: "D'Angelo" });
+  const single = { ...untitled, attributes: { ...untitled.attributes, albumName: "Untitled - Single" } };
+  expect((await resolve(single))?.album).toBe("Untitled");
+});
+
+it("leaves an Apple Music song unmatched when the recording's Spotify credit is missing or differs", async () => {
+  lookup.mockResolvedValue(undefined);
+  expect(await resolve(untitled)).toBeUndefined();
+  lookup.mockResolvedValue({ id: "336vr2M3Va0FjyvB55lJEd", name: "Another Artist" });
+  expect(await resolve(untitled)).toBeUndefined();
+  lookup.mockResolvedValue({ id: "not-an-id", name: "D'Angelo" });
+  expect(await resolve(untitled)).toBeUndefined();
+  lookup.mockClear();
+  expect(await resolve({ ...untitled, attributes: { ...untitled.attributes, isrc: undefined as never } })).toBeUndefined();
+  expect(lookup).not.toHaveBeenCalled();
+});
+
+it("matches a song credited to an artist and their band to the artist", async () => {
+  const kiss = {
+    id: "214145442", type: "songs",
+    attributes: { name: "Kiss", artistName: "Prince & The Revolution", albumName: "Parade", isrc: "USWB19901576" },
+    relationships: { artists: { data: [{ id: "155814", type: "artists" }, { id: "5880321", type: "artists" }] } },
+  };
+  const prince = { id: "5a2EaR3hamoenG9rDuVn8j", name: "Prince" };
+  lookup.mockResolvedValue(prince);
+  expect(await resolve(kiss)).toEqual({ credit: { provider: "spotify", ...prince }, track: "Kiss", album: "Parade" });
+  for (const artistName of ["Prince, The Revolution", "Prince feat. Sheila E.", "Prince and The New Power Generation"]) {
+    expect((await resolve({ ...kiss, attributes: { ...kiss.attributes, artistName } }))?.credit.id).toBe(prince.id);
+  }
+  for (const artistName of ["Princess Nokia", "The Revolution & Prince", "Prince's Friends"]) {
+    expect(await resolve({ ...kiss, attributes: { ...kiss.attributes, artistName } })).toBeUndefined();
+  }
 });

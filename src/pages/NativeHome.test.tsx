@@ -17,9 +17,10 @@ vi.mock("@/lib/stories/buildKind", () => ({ PUBLIC_BUILD: false, get INTERNAL_BU
 vi.mock("@/lib/native/spotifyRemote", () => ({ isNativeApp: () => true }));
 vi.mock("@/lib/native/useMusicNerdPhoto", () => ({ useMusicNerdPhoto: () => ({ url: null }) }));
 vi.mock("@/components/SearchOverlay", () => ({ default: () => null }));
+const playing = vi.hoisted(() => ({ nowPlaying: undefined as object | undefined, toggle: vi.fn() }));
 vi.mock("@/lib/native/useNativeMusic", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/native/useNativeMusic")>(),
-  useNativeMusic: (service: string) => ({ sections: service ? [{
+  useNativeMusic: (service: string) => ({ ...playing, sections: service ? [{
     title: "Recent " + service, items: [{ title: "Humming", subtitle: "Turnover", uri: "apple:song:1493926984" }],
   }] : [] }),
 }));
@@ -46,6 +47,8 @@ afterEach(() => {
   auth.session = {};
   start.mockClear();
   build.internal = false;
+  playing.nowPlaying = undefined;
+  playing.toggle.mockClear();
 });
 
 it("keeps the original welcome and service picker, then uses the same service in Home and Listen", async () => {
@@ -112,4 +115,21 @@ it("offers the API switch in Profile in the internal build only", async () => {
   renderHome();
   await tap(/^Profile$/);
   expect(screen.getByText("Staging · musicnerd-api-staging.vercel.app")).toBeVisible();
+});
+
+it("resumes a paused song when its story is opened from the top card, and leaves a playing one alone", async () => {
+  saveChosenService("Apple Music");
+  setSkippedLogin(true);
+  const song = { artist: "Turnover", title: "Humming", album: "Peripheral Vision", uri: "apple:song:1493926984" };
+  playing.nowPlaying = { ...song, isPaused: true };
+  renderHome();
+  await tap(/The story/);
+  expect(playing.toggle).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("status").textContent).toContain("/listen/");
+  cleanup();
+  playing.toggle.mockClear();
+  playing.nowPlaying = { ...song, isPaused: false };
+  renderHome();
+  await tap(/The story/);
+  expect(playing.toggle).not.toHaveBeenCalled();
 });
