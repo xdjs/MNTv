@@ -69,3 +69,20 @@ it("leaves an Apple Music song unmatched when the recording's Spotify credit is 
   expect(await resolve({ ...untitled, attributes: { ...untitled.attributes, isrc: undefined as never } })).toBeUndefined();
   expect(lookup).not.toHaveBeenCalled();
 });
+
+it("matches a song credited to an artist and their band to the artist", async () => {
+  const kiss = {
+    id: "214145442", type: "songs",
+    attributes: { name: "Kiss", artistName: "Prince & The Revolution", albumName: "Parade", isrc: "USWB19901576" },
+    relationships: { artists: { data: [{ id: "155814", type: "artists" }, { id: "5880321", type: "artists" }] } },
+  };
+  const prince = { id: "5a2EaR3hamoenG9rDuVn8j", name: "Prince" };
+  lookup.mockResolvedValue(prince);
+  expect(await resolve(kiss)).toEqual({ credit: { provider: "spotify", ...prince }, track: "Kiss", album: "Parade" });
+  for (const artistName of ["Prince, The Revolution", "Prince feat. Sheila E.", "Prince and The New Power Generation"]) {
+    expect((await resolve({ ...kiss, attributes: { ...kiss.attributes, artistName } }))?.credit.id).toBe(prince.id);
+  }
+  for (const artistName of ["Princess Nokia", "The Revolution & Prince", "Prince's Friends"]) {
+    expect(await resolve({ ...kiss, attributes: { ...kiss.attributes, artistName } })).toBeUndefined();
+  }
+});

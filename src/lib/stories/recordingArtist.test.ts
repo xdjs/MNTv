@@ -12,9 +12,16 @@ it("returns the one artist credited on every edition of the recording", () => {
   expect(recordingArtist(found(track([artist], isrc.toLowerCase())), isrc)).toEqual(artist);
 });
 
-it("returns nothing when the credit is shared, disputed, absent or malformed", () => {
+it("returns the artist credited first when a band or guest is credited after them", () => {
+  const band = { id: "c".repeat(22), name: "The Vanguard" };
+  expect(recordingArtist(found(track([artist, band])), isrc)).toEqual(artist);
+  expect(recordingArtist(found(track([artist, band]), track()), isrc)).toEqual(artist);
+  expect(recordingArtist(found(track([band, artist]), track()), isrc)).toBeNull();
+});
+
+it("returns nothing when the credit is disputed, absent or malformed", () => {
   const other = { id: "b".repeat(22), name: "Someone Else" };
-  expect(recordingArtist(found(track([artist, other])), isrc)).toBeNull();
+  expect(recordingArtist(found(track([])), isrc)).toBeNull();
   expect(recordingArtist(found(track(), track([other])), isrc)).toBeNull();
   expect(recordingArtist(found(track([artist], "USVI20000530")), isrc)).toBeNull();
   expect(recordingArtist(found(), isrc)).toBeNull();
