@@ -25,6 +25,7 @@ import ErrorBoundary from "@/components/ErrorBoundary";
 import { isPlayingRecording } from "@/lib/stories/isPlayingRecording";
 import { usePlaybackFollow } from "@/hooks/usePlaybackFollow";
 import { usePlaybackStories } from "@/hooks/usePlaybackStories";
+import { useStoriesEnvironment } from "@/hooks/useStoriesEnvironment";
 import { isSafeUrl } from "@/lib/urlSafety";
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { listenMetadata } from "@/lib/stories/listenMetadata";
@@ -570,6 +571,7 @@ export default function Listen() {
   const syncConflict = isExternalListenMode
     ? !activeCredit?.spotifyUri || activeCredit.spotifyUri !== uri
     : playbackConflict;
+  const storiesEnvironment = useStoriesEnvironment();
   const published = usePlaybackStories(trackId, STAGING_STORIES && track && uri && !syncConflict ? {
     uri, artist: track.artist, title: track.title, album: track.album, artistId: track.artistId,
     spotifyCredit: uri.startsWith("spotify:track:") && activeCredit?.spotifyUri === uri && artistUri?.startsWith("spotify:artist:") ? {
@@ -1785,7 +1787,7 @@ export default function Listen() {
         {isMobile && track && (
           <Suspense fallback={null}>
             <ImmersiveNuggetView
-              key={STAGING_STORIES ? JSON.stringify([trackId, track.artistId, uri]) : undefined}
+              key={STAGING_STORIES ? JSON.stringify([trackId, track.artistId, uri, storiesEnvironment]) : undefined}
               nuggets={trackNuggetsWithDevInjection}
               sources={aiSources}
               coverArtUrl={effectiveCoverArt}

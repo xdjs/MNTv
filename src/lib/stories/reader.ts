@@ -1,22 +1,25 @@
 import { isStoryCoverageGap } from "../../../supabase/functions/_shared/isStoryCoverageGap";
 import { z } from "zod";
 import { isSafeUrl } from "@/lib/urlSafety";
+import { PUBLIC_BUILD } from "./buildKind";
+import { storiesApi, type StoriesApi } from "./environment";
 import { appleArtists } from "./stagingCatalog";
+import { untilSwitched } from "./untilSwitched";
 import type { ArtistUpdate } from "@/hooks/useArtistUpdates";
 
 // Vercel preview and custom staging both use Vite's production mode.
 // Production and ordinary local builds retain their current behavior.
+// The internal iPhone build serves the app from capacitor://localhost.
 export function isStoryReview(host: string, target: string, mode: string) {
   if (host === "staging.mntv.musicnerd.net") return true;
   if (host.endsWith(".vercel.app")) return target === "staging" || target === "preview";
-  return mode === "staging" && ["localhost", "127.0.0.1", "[::1]"].includes(host);
+  return (mode === "staging" || mode === "internal") && ["localhost", "127.0.0.1", "[::1]"].includes(host);
 }
 
-export const STAGING_STORIES = isStoryReview(
+// The public build compiles this reader, its hosts and its screens out.
+export const STAGING_STORIES = !PUBLIC_BUILD && isStoryReview(
   globalThis.location?.hostname ?? "", import.meta.env.MNTV_BUILD_TARGET, import.meta.env.MODE,
 );
-
-const origin = "https://musicnerd-api-staging.vercel.app";
 
 export type ArtistCredit = { provider: "spotify" | "deezer"; id: string; name: string };
 export type StoryRequest = { credit: ArtistCredit; track?: string; album?: string };
@@ -60,12 +63,16 @@ export type StoryFeed = {
 };
 const empty: StoryFeed = { stories: [], generating: false };
 
-async function get(path: string, signal: AbortSignal): Promise<unknown> {
-  const response = await fetch(origin + path, {
-    credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", redirect: "error", signal,
+// A read stays on the API it started with, from the artist lookup on.
+function get(api: StoriesApi, path: string, signal: AbortSignal): Promise<unknown> {
+  return untilSwitched(api, signal, async request => {
+    if (!api.origin) throw new Error("Music Nerd Stories unavailable");
+    const response = await fetch(api.origin + path, {
+      credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", redirect: "error", signal: request,
+    });
+    if (!response.ok) throw new Error("Music Nerd Stories unavailable");
+    return response.json();
   });
-  if (!response.ok) throw new Error("Music Nerd Stories unavailable");
-  return response.json();
 }
 
 export function sameLabel(a: string, b: string) {
@@ -73,7 +80,8 @@ export function sameLabel(a: string, b: string) {
   return !!a.trim() && normalize(a) === normalize(b);
 }
 
-async function resolveArtist({ provider, id, name }: ArtistCredit, signal: AbortSignal) {
+// Artist IDs differ between the APIs. Look the artist up again on every read.
+async function resolveArtist(api: StoriesApi, { provider, id, name }: ArtistCredit, signal: AbortSignal) {
   const spotify = provider === "spotify";
   if (!(spotify ? /^[a-zA-Z0-9]{22}$/ : /^[1-9]\d*$/).test(id) || !name.trim()) return;
   // On the current API an unqualified name may create an artist. Request
@@ -82,7 +90,7 @@ async function resolveArtist({ provider, id, name }: ArtistCredit, signal: Abort
     name: spotify ? "spotify:artist:" + id : "https://www.deezer.com/artist/" + id,
     readOnly: "true",
   });
-  const { artists } = z.object({ artists: z.unknown().array() }).parse(await get("/api/artists?" + params, signal));
+  const { artists } = z.object({ artists: z.unknown().array() }).parse(await get(api, "/api/artists?" + params, signal));
   const binding = z.object({
     id: z.string().uuid(), name: z.string(), isExternalOnly: z.literal(false),
     spotify: z.string().nullish(), deezer: z.string().nullish(),
@@ -94,7 +102,8 @@ async function resolveArtist({ provider, id, name }: ArtistCredit, signal: Abort
 
 /** GET only. Never send a client credential, profile, tier or listening history. */
 export async function readStories(request: StoryRequest, signal: AbortSignal): Promise<StoryFeed> {
-  const artistId = await resolveArtist(request.credit, signal);
+  const api = storiesApi();
+  const artistId = await resolveArtist(api, request.credit, signal);
   if (!artistId || signal.aborted) return empty;
   const query = new URLSearchParams();
   for (const key of ["track", "album"] as const) {
@@ -102,11 +111,12 @@ export async function readStories(request: StoryRequest, signal: AbortSignal): P
     if (value && value.length <= 200 && !value.includes("\0")) query.set(key, value);
   }
   const path = "/api/artist/" + artistId + "/stories" + (query.toString() ? "?" + query : "");
-  return readPage(path, artistId, query, signal);
+  return readPage(api, path, artistId, query, signal);
 }
 
-async function readPage(path: string, artistId: string, query: URLSearchParams, signal: AbortSignal): Promise<StoryFeed> {
-  const data = result.parse(await get(path, signal));
+async function readPage(api: StoriesApi, path: string, artistId: string, query: URLSearchParams,
+  signal: AbortSignal): Promise<StoryFeed> {
+  const data = result.parse(await get(api, path, signal));
   if (data.artistId !== artistId) throw new Error("Unexpected Stories artist");
   // The default response keeps support outside the editorial lists. Never
   // turn a CTA into a fact, even if an older response mixes it into a list.
@@ -127,7 +137,7 @@ async function readPage(path: string, artistId: string, query: URLSearchParams, 
   // let the research status take its place, including when joining a job.
   return {
     stories: gap && data.generating ? [] : stories, generating: data.generating,
-    gap: gap ? { artistId, refresh: next => readPage(path, artistId, query, next) } : undefined,
+    gap: gap ? { artistId, refresh: next => readPage(api, path, artistId, query, next) } : undefined,
   };
 }
 
