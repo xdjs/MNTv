@@ -479,10 +479,6 @@ export default function ImmersiveNuggetView({
 
   const handleTellMeMore = useCallback(async () => {
     if (!activeNugget || deepDiveLoadingRef.current) return;
-    if (STAGING_STORIES) {
-      if (isSafeUrl(activeSource?.url)) window.open(activeSource.url, "_blank", "noopener,noreferrer");
-      return;
-    }
     if (deepDiveSessionCount >= MAX_DEEP_DIVES_PER_SESSION) {
       setDeepDiveRateLimited(true);
       return;
@@ -700,7 +696,7 @@ export default function ImmersiveNuggetView({
             >
               {deepDiveLoading ? <><Loader2 className="w-3 h-3 animate-spin" /> Thinking...</>
                 : deepDiveRateLimited ? "Limit reached"
-                : STAGING_STORIES ? "Tell me more ↗" : deepDiveText ? "Go deeper" : "Tell me more"}
+                : deepDiveText ? "Go deeper" : "Tell me more"}
             </button>
             {activeNugget && (STAGING_STORIES || bookmarks.signedIn) && (
               <BookmarkButton
@@ -725,9 +721,17 @@ export default function ImmersiveNuggetView({
             )}
           </div>
 
-          {activeSource && (
+          {/* A story names its source as a link under the buttons, where the
+              older nuggets keep their View Source button. */}
+          {activeSource && (STAGING_STORIES && isSafeUrl(activeSource.url) ? (
+            <a href={activeSource.url} target="_blank" rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="inline-block py-1 text-xs text-white/60 underline underline-offset-2 break-words">
+              Source: {activeSource.publisher || "article"}
+            </a>
+          ) : (
             <p className={STAGING_STORIES ? "text-xs text-white/60 break-words" : "text-[10px] text-white/20"}>{activeSource.publisher}</p>
-          )}
+          ))}
         </div>
       </div>
     );
