@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import type { Nugget, Source } from "@/mock/types";
 
 vi.mock("framer-motion", async () =>
@@ -48,17 +48,11 @@ describe("ImmersiveNuggetView — a Music Nerd story", () => {
     expect(screen.queryByRole("link", { name: /view source/i })).toBeNull();
   });
 
-  it("asks for more about the story instead of opening its source", async () => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  it("has no Tell me more button, and keeps Save", () => {
     render(<ImmersiveNuggetView nuggets={[STORY]} sources={new Map([["src-1", SOURCE]])}
       coverArtUrl="" trackTitle="Smooth Operator" artist="Sade" onClose={() => {}} isFresh />);
-    fireEvent.click(screen.getByRole("button", { name: /^tell me more$/i }));
-    await waitFor(() => expect(invoke).toHaveBeenCalled());
-    expect(invoke.mock.calls[0][0]).toBe("generate-nuggets");
-    expect(invoke.mock.calls[0][1].body).toMatchObject({
-      deepDive: true, artist: "Sade", sourceUrl: "https://uncut.co.uk/example",
-    });
-    expect(open).not.toHaveBeenCalled();
-    open.mockRestore();
+    expect(screen.queryByRole("button", { name: /tell me more|go deeper/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /save/i })).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalled();
   });
 });

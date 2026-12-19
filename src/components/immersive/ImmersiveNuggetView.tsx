@@ -689,15 +689,19 @@ export default function ImmersiveNuggetView({
                 View Source
               </a>
             )}
-            <button
-              className="text-xs px-3 py-1.5 rounded-full bg-primary/20 text-primary active:scale-95 transition-transform flex items-center gap-1.5"
-              onClick={(e) => { e.stopPropagation(); handleTellMeMore(); }}
-              disabled={deepDiveLoading || deepDiveRateLimited}
-            >
-              {deepDiveLoading ? <><Loader2 className="w-3 h-3 animate-spin" /> Thinking...</>
-                : deepDiveRateLimited ? "Limit reached"
-                : deepDiveText ? "Go deeper" : "Tell me more"}
-            </button>
+            {/* A story has no Tell me more for now (Pete, 2026-12-18): the
+                deep-dive mostly repeated the story it was asked about. */}
+            {!STAGING_STORIES && (
+              <button
+                className="text-xs px-3 py-1.5 rounded-full bg-primary/20 text-primary active:scale-95 transition-transform flex items-center gap-1.5"
+                onClick={(e) => { e.stopPropagation(); handleTellMeMore(); }}
+                disabled={deepDiveLoading || deepDiveRateLimited}
+              >
+                {deepDiveLoading ? <><Loader2 className="w-3 h-3 animate-spin" /> Thinking...</>
+                  : deepDiveRateLimited ? "Limit reached"
+                  : deepDiveText ? "Go deeper" : "Tell me more"}
+              </button>
+            )}
             {activeNugget && (STAGING_STORIES || bookmarks.signedIn) && (
               <BookmarkButton
                 key={activeNugget.id}
