@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ request: vi.fn(), read: vi.fn() }));
+const m = vi.hoisted(() => ({ request: vi.fn(), read: vi.fn(), follow: vi.fn(), submit: vi.fn() }));
+vi.mock("./followEmptyFeed", () => ({ followEmptyFeed: m.follow }));
+vi.mock("./requestArtistCoverage", () => ({ requestArtistCoverage: m.submit }));
 vi.mock("./playback", () => ({ playbackRequest: m.request }));
 vi.mock("./reader", () => ({ readStories: m.read }));
 vi.mock("@/hooks/useAppleMusicToken", () => ({ fetchAppleDeveloperToken: async () => "dev" }));
 vi.mock("@/lib/appleStorefront", () => ({ readAppleStorefront: () => "us" }));
-const { appleLately, appleRelease } = await import("./appleLately");
+const { appleLately, appleRelease, forgetAsked } = await import("./appleLately");
 
 const signal = new AbortController().signal;
 const day = 86400_000, now = Date.parse("2026-12-20T12:00:00Z");
@@ -39,6 +41,8 @@ beforeEach(() => {
   m.request.mockReset().mockImplementation(async (track: { artist: string }) =>
     ({ credit: { provider: "spotify", id: "x", name: track.artist } }));
   m.read.mockReset().mockResolvedValue({ stories: [] });
+  m.follow.mockReset().mockResolvedValue(undefined);
+  forgetAsked();
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -66,6 +70,33 @@ it("finds the artists behind the listener's albums, with a release and saved sto
   expect(artists[1].song.uri).toBe("apple:song:52");
   expect(m.read.mock.calls[0][0]).toEqual({ credit: expect.objectContaining({ provider: "spotify" }) });
   expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({ done: 2, total: 2 }));
+  expect(m.follow).not.toHaveBeenCalled();
+});
+
+it("researches first stories for at most three artists a launch, and shows them as they arrive", async () => {
+  const five = ["1", "2", "3", "4", "5"];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/albums?")) return Response.json({ data: five.map(id =>
+      ({ id: "1" + id, relationships: { artists: { data: [{ id }] } } })) });
+    const id = /\/artists\/(\d+)\?/.exec(url)?.[1] ?? "";
+    return Response.json(artist(id, "Artist " + id));
+  }));
+  m.read.mockImplementation(async ({ credit, track }: { credit: { name: string }; track?: string }) => track
+    ? { stories: [], generating: false, gap: { artistId: credit.name } } : { stories: [] });
+  m.follow.mockImplementation(async (feed, _signal, apply) => {
+    if (feed.gap.artistId === "Artist 1") apply({ stories: [{ id: "new", imageUrl: "https://img.example/n.jpg" }] });
+  });
+  const songs = five.map(id => ({ title: "Album", subtitle: "Artist " + id, uri: "apple:album:1" + id }));
+  const artists = await appleLately(songs, signal, undefined, true);
+  expect(m.follow).toHaveBeenCalledTimes(3);
+  expect(m.follow.mock.calls.every(call => call[4] === m.submit)).toBe(true);
+  expect(artists.map(a => [a.name, a.stories.length])).toEqual([["Artist 1", 1]]);
+  // The same launch never asks again, but joins a job that is already writing.
+  m.follow.mockClear();
+  m.read.mockImplementation(async ({ credit, track }: { credit: { name: string }; track?: string }) => track
+    ? { stories: [], generating: credit.name === "Artist 5", gap: { artistId: credit.name } } : { stories: [] });
+  await appleLately(songs, signal, undefined, true);
+  expect(m.follow.mock.calls.map(call => [call[0].gap.artistId, call[4]])).toEqual([["Artist 5", undefined]]);
 });
 
 it("leaves out an artist with neither a recent release nor a saved story", async () => {

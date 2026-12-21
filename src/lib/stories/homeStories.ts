@@ -7,7 +7,8 @@ export type HomeRelease = {
   kind: "new-release" | "collab"; headline: string; text: string; imageUrl?: string; song: HomeSong; url?: string;
 };
 export type HomeArtist = { name: string; image?: string; song: HomeSong; release?: HomeRelease; stories: PublishedStory[] };
-export type HomeProgress = { artists: HomeArtist[]; done: number; total: number };
+/** `researching` counts artists whose first stories are being written right now. */
+export type HomeProgress = { artists: HomeArtist[]; done: number; total: number; researching: number };
 
 const MAX_SONGS = 10;
 const MAX_ARTISTS = 6;
@@ -19,9 +20,9 @@ const MAX_STORIES = 6;
  * stories is left out, and nothing here starts research.
  */
 export async function homeStories(songs: HomeSong[], signal: AbortSignal, apple = false,
-  onProgress?: (progress: HomeProgress) => void): Promise<HomeArtist[]> {
+  onProgress?: (progress: HomeProgress) => void, research = false): Promise<HomeArtist[]> {
   // Apple Music lists albums, and its catalog has the releases: a fuller rail.
-  if (apple) return (await import("./appleLately")).appleLately(songs, signal, onProgress);
+  if (apple) return (await import("./appleLately")).appleLately(songs, signal, onProgress, research);
   const named = new Set<string>();
   const picks = songs.filter(song => {
     const key = song.subtitle.trim().toLowerCase();

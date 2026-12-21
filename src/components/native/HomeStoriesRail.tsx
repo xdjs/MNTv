@@ -5,6 +5,9 @@ import { homeStories, type HomeArtist, type HomeSong } from "@/lib/stories/homeS
 import { storySource, type PublishedStory } from "@/lib/stories/reader";
 import { useStoriesEnvironment } from "@/hooks/useStoriesEnvironment";
 
+// First stories for a few of the listener's artists, wherever first-play research is on.
+const RESEARCH = import.meta.env.VITE_AUTO_ARTIST_STORIES !== "false" && import.meta.env.MNTV_BUILD_TARGET !== "production";
+
 type Kind = PublishedStory["kind"] | "new-release" | "collab";
 /** One card: a saved story, or a release from the catalog. */
 type Card = {
@@ -53,7 +56,7 @@ export default function HomeStoriesRail({ songs, apple = false, onPlay }: {
 }) {
   const environment = useStoriesEnvironment();
   const [artists, setArtists] = useState<HomeArtist[]>([]);
-  const [pending, setPending] = useState<{ done: number; total: number }>();
+  const [pending, setPending] = useState<{ done: number; total: number; researching: number }>();
   const [open, setOpen] = useState<{ artist: HomeArtist; card: Card }>();
   const key = JSON.stringify(songs.map(song => [song.uri, song.subtitle, song.title]));
 
@@ -70,10 +73,10 @@ export default function HomeStoriesRail({ songs, apple = false, onPlay }: {
     const control = new AbortController();
     homeStories(songs, control.signal, apple, progress => {
       if (control.signal.aborted) return;
-      setPending({ done: progress.done, total: progress.total });
+      setPending({ done: progress.done, total: progress.total, researching: progress.researching });
       // Artists appear as each one is ready, never fewer than are already shown.
       setArtists(shown => progress.artists.length >= shown.length ? progress.artists : shown);
-    }).then(found => {
+    }, RESEARCH).then(found => {
       if (control.signal.aborted) return;
       setPending(undefined);
       // A failed refresh keeps the cards already on screen.
@@ -86,18 +89,21 @@ export default function HomeStoriesRail({ songs, apple = false, onPlay }: {
 
 
   const loading = !!pending && pending.done < pending.total;
-  if (!artists.length && !loading) return null;
+  const researching = pending?.researching ?? 0;
+  if (!artists.length && !loading && !researching) return null;
   return (
     <section className="mt-8">
       <h2 className="mb-4 flex items-center gap-2 text-[13px] font-semibold uppercase tracking-[0.14em] text-white/50">
         Your artists, lately
-        {loading && (
-          <span className="flex items-center gap-1.5 text-primary/80" role="status">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {pending.done} of {pending.total} ready
+        {(loading || researching > 0) && (
+          <span className="flex items-center gap-1.5 normal-case tracking-normal text-primary/80" role="status">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {loading ? `${pending.done} of ${pending.total} ready`
+              : `Researching ${researching} ${researching === 1 ? "artist" : "artists"}`}
           </span>
         )}
       </h2>
-      {loading && !artists.length && [0, 1].map(row => (
+      {(loading || researching > 0) && !artists.length && [0, 1].map(row => (
         <div key={row} className="mb-7" aria-hidden>
           <div className="mb-3 flex items-center gap-3">
             <div className="h-11 w-11 animate-pulse rounded-full bg-white/10" />

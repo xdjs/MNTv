@@ -1,12 +1,17 @@
 import { splitAppleCredit } from "../../../supabase/functions/_shared/creditedArtists";
 import { readAppleStorefront } from "@/lib/appleStorefront";
+import { followEmptyFeed } from "./followEmptyFeed";
 import { playbackRequest } from "./playback";
 import { readStories, type PublishedStory } from "./reader";
+import { requestArtistCoverage } from "./requestArtistCoverage";
 import type { HomeArtist, HomeProgress, HomeRelease, HomeSong } from "./homeStories";
 
 const MAX_ARTISTS = 6;
 const MAX_STORIES = 6;
 const RELEASE_DAYS = 90;
+/** First stories are researched for this many of the listener's artists each time the app starts. */
+const RESEARCH_PER_LAUNCH = 3;
+const asked = new Set<string>();
 
 type Resource = {
   id?: string;
@@ -45,11 +50,12 @@ export function appleRelease(artist: string, album: Resource, now = Date.now()):
 /**
  * "Your artists, lately" for Apple Music: the artists behind the listener's
  * own albums and songs, each with a recent release from the catalog and the
- * stories Music Nerd has already saved. Read-only: nothing here starts
- * research, and no model is called.
+ * stories Music Nerd has already saved. With `research`, the first few
+ * artists who have no stories get theirs written, as a first play would:
+ * at most three artists each time the app starts, and never one twice.
  */
 export async function appleLately(songs: HomeSong[], signal: AbortSignal,
-  onProgress?: (progress: HomeProgress) => void): Promise<HomeArtist[]> {
+  onProgress?: (progress: HomeProgress) => void, research = false): Promise<HomeArtist[]> {
   const store = readAppleStorefront();
   const token = await (await import("@/hooks/useAppleMusicToken")).fetchAppleDeveloperToken();
   if (!token || signal.aborted || !/^[a-z]{2}$/.test(store)) return [];
@@ -80,9 +86,12 @@ export async function appleLately(songs: HomeSong[], signal: AbortSignal,
 
   const found: (HomeArtist | undefined)[] = [];
   let done = 0;
+  let researching = 0;
   const report = () => onProgress?.({
-    artists: found.filter((artist): artist is HomeArtist => !!artist), done, total: artistIds.length,
+    artists: found.filter((artist): artist is HomeArtist => !!artist), done, total: artistIds.length, researching,
   });
+  const shown = (stories: PublishedStory[]) => stories.filter(story => story.imageUrl).slice(0, MAX_STORIES);
+  const following: Promise<void>[] = [];
   report();
   await Promise.all(artistIds.map(async (id, index) => {
     try {
@@ -98,23 +107,50 @@ export async function appleLately(songs: HomeSong[], signal: AbortSignal,
         uri: "apple:song:" + top.id, image: art(top, 300),
       };
       let stories: PublishedStory[] = [];
+      const play = song ?? release?.song;
+      const show = () => {
+        if (play && (release || stories.length)) {
+          found[index] = { name, image: art(artist, 200) ?? play.image, song: play, release, stories };
+        }
+      };
       if (song) {
         const request = await playbackRequest({ uri: song.uri, artist: song.subtitle, title: song.title },
           signal, async () => null).catch(() => undefined);
         // The artist's feed, never a track: a track read could report a gap to research.
         if (request && !signal.aborted) {
-          stories = (await readStories({ credit: request.credit }, signal).catch(() => undefined))?.stories
-            .filter(story => story.imageUrl).slice(0, MAX_STORIES) ?? [];
+          stories = shown((await readStories({ credit: request.credit }, signal).catch(() => undefined))?.stories ?? []);
+        }
+        // No stories yet: ask as a first play of this song would, or join a job already writing them.
+        if (research && request && !stories.length && !signal.aborted) {
+          const feed = await readStories({ credit: request.credit, track: song.title }, signal).catch(() => undefined);
+          const gap = feed?.gap;
+          const mayAsk = !!gap && !feed.generating && !asked.has(gap.artistId) && asked.size < RESEARCH_PER_LAUNCH;
+          if (feed && gap && (feed.generating || mayAsk)) {
+            // Counted before the request leaves, so artists checked together cannot exceed the limit.
+            if (mayAsk) asked.add(gap.artistId);
+            researching += 1;
+            following.push(followEmptyFeed(feed, signal, next => {
+              const arrived = shown(next?.stories ?? []);
+              if (!arrived.length || signal.aborted) return;
+              stories = arrived;
+              show();
+              report();
+            }, new Set(), mayAsk ? requestArtistCoverage : undefined).finally(() => {
+              researching -= 1;
+              if (!signal.aborted) report();
+            }));
+          }
         }
       }
-      const play = song ?? release?.song;
-      if (play && (release || stories.length)) {
-        found[index] = { name, image: art(artist, 200) ?? play.image, song: play, release, stories };
-      }
+      show();
     } catch { /* one artist's failure never empties the rail */ } finally {
       done += 1;
       if (!signal.aborted) report();
     }
   }));
+  await Promise.all(following);
   return found.filter((artist): artist is HomeArtist => !!artist);
 }
+
+/** For tests: forget which artists this launch has asked about. */
+export function forgetAsked() { asked.clear(); }
