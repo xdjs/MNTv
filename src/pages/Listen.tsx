@@ -1,3 +1,4 @@
+import { useLasting } from "@/hooks/useLasting";
 import StoryResearchStatus from "@/components/StoryResearchStatus";
 import { resolveCompanionShortId } from "@/lib/resolveCompanionShortId";
 import { useCompanionUpload } from "@/hooks/useCompanionUpload";
@@ -503,7 +504,10 @@ export default function Listen() {
   // Fading state for overlay transitions
   const [fadingIn, setFadingIn] = useState(false);
 
-  const waitingForSong = STAGING_STORIES && isNativeApp() && !isExternalListenMode && spotifyStateTrack === null;
+  // The music app reports no song for a moment whenever one song gives way to another. Only a
+  // silence that lasts is "nothing is playing": the waiting screen must not flash between songs.
+  const silent = STAGING_STORIES && isNativeApp() && !isExternalListenMode && spotifyStateTrack === null;
+  const waitingForSong = useLasting(silent, 4000);
 
   // Set track metadata on the global player
   useEffect(() => {
