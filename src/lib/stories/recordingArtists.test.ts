@@ -43,11 +43,30 @@ it("can't say for nobody, an error, a listener who isn't signed in, or a bad cod
   m.invoke.mockResolvedValue({ data: { artists: [] } });
   expect(await recordingArtists("USVI20000529", apple, signal())).toBeUndefined();
   m.invoke.mockResolvedValue({ data: null, error: new Error("503") });
-  expect(await recordingArtists("USVI20000529", apple, signal())).toBeUndefined();
-  // Neither is remembered: the next play asks again.
+  expect(await recordingArtists("USVI20000531", apple, signal())).toBeUndefined();
   expect(m.invoke).toHaveBeenCalledTimes(2);
   m.session.mockResolvedValue({ data: { session: null } });
   expect(await recordingArtists("USVI20000530", apple, signal())).toBeUndefined();
   expect(await recordingArtists("nope", apple, signal())).toBeUndefined();
   expect(m.invoke).toHaveBeenCalledTimes(2);
+});
+
+it("remembers nobody for half an hour and a failure for a minute, so home does not ask again", async () => {
+  vi.useFakeTimers();
+  try {
+    m.invoke.mockResolvedValue({ data: { artists: [] } });
+    await recordingArtists("USVI20000540", apple, signal());
+    await recordingArtists("USVI20000540", apple, signal());
+    expect(m.invoke).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(31 * 60_000);
+    await recordingArtists("USVI20000540", apple, signal());
+    expect(m.invoke).toHaveBeenCalledTimes(2);
+    m.invoke.mockResolvedValue({ data: null, error: new Error("503") });
+    await recordingArtists("USVI20000541", apple, signal());
+    await recordingArtists("USVI20000541", apple, signal());
+    expect(m.invoke).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(61_000);
+    await recordingArtists("USVI20000541", apple, signal());
+    expect(m.invoke).toHaveBeenCalledTimes(4);
+  } finally { vi.useRealTimers(); }
 });

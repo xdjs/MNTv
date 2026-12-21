@@ -11,6 +11,12 @@ const reply = z.object({ artists: z.array(artist).max(6) });
 /** The recording's first artist as a credit the reader can check, with the rest of its credit. */
 export type RecordingCredit = ArtistCredit & { others?: ArtistCredit[] };
 const known = new Map<string, RecordingCredit>();
+// "Nobody Music Nerd knows" is remembered for a while too: the home screen reads the same
+// songs every time it opens, and each ask costs lookups at other services. A failure is
+// remembered only briefly, so an outage is retried soon.
+const NOBODY_MS = 30 * 60_000;
+const FAILED_MS = 60_000;
+const missed = new Map<string, number>();
 
 // The reader checks an artist again by a service ID. Deezer's needs no account of ours.
 const credit = (row: z.infer<typeof artist>): ArtistCredit | undefined =>
@@ -22,7 +28,8 @@ const credit = (row: z.infer<typeof artist>): ArtistCredit | undefined =>
  * the recording's ISRC through Deezer and Spotify, all on Music Nerd's side. An Apple Music
  * listener never depends on Spotify for this. `apple` describes the song on Apple Music.
  * Undefined means "can't say" (not signed in, an older API, an outage) as well as "nobody":
- * the caller may then ask another way. Only a found answer is remembered.
+ * the caller may then ask another way. A found answer is remembered for the session, and
+ * "nobody" for half an hour, so reopening the home screen does not ask again.
  */
 export async function recordingArtists(isrc: string, apple: { artists: string[]; song: string; storefront: string },
   signal: AbortSignal): Promise<RecordingCredit | undefined> {
@@ -32,15 +39,19 @@ export async function recordingArtists(isrc: string, apple: { artists: string[];
   const key = environment + "|" + isrc;
   const saved = known.get(key);
   if (saved) return saved;
+  if ((missed.get(key) ?? 0) > Date.now()) return;
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.user?.id || signal.aborted) return;
   const body = { isrc, environment, apple: apple.artists.slice(0, 6), song: apple.song,
     ...(/^[a-z]{2}$/.test(apple.storefront) ? { storefront: apple.storefront } : {}) };
   const { data, error } = await supabase.functions.invoke("recording-artists", { body, signal });
   const found = error ? undefined : reply.safeParse(data).data?.artists;
-  if (!found?.length || signal.aborted || storiesApi().environment !== environment) return;
-  const [first, ...rest] = found.map(credit);
-  if (!first) return;
+  if (signal.aborted || storiesApi().environment !== environment) return;
+  const [first, ...rest] = (found ?? []).map(credit);
+  if (!first) {
+    missed.set(key, Date.now() + (found ? NOBODY_MS : FAILED_MS));
+    return;
+  }
   const others = rest.flatMap(other => other ?? []);
   const answer: RecordingCredit = { ...first, ...(others.length ? { others } : {}) };
   known.set(key, answer);
