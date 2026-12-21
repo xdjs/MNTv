@@ -19,6 +19,7 @@ import { buildListenRoute } from "@/lib/listenRoute";
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { INTERNAL_BUILD } from "@/lib/stories/buildKind";
 import ServerSwitch from "@/components/native/ServerSwitch";
+import HomeStoriesRail from "@/components/native/HomeStoriesRail";
 import { stagingTracks } from "@/lib/stories/stagingCatalog";
 import { DEMO_TRACKS, getDemoTrackUri } from "@/data/seedNuggets";
 import SearchOverlay from "@/components/SearchOverlay";
@@ -225,6 +226,20 @@ export default function NativeHome() {
               <span className="flex-shrink-0 text-sm font-semibold text-primary">The story ▶</span>
             </button>
           </section>
+        )}
+
+        {/* Saved stories for the artists behind those rows: read, then play. */}
+        {STAGING_STORIES && (
+          <HomeStoriesRail
+            songs={[
+              ...(music.nowPlaying ? [{
+                title: music.nowPlaying.title, subtitle: music.nowPlaying.artist, uri: music.nowPlaying.uri,
+                image: music.nowPlaying.albumArt?.startsWith("data:") ? undefined : music.nowPlaying.albumArt,
+              }] : []),
+              ...music.sections.flatMap(section => section.items).map(item => ({ ...item, subtitle: item.subtitle ?? "" })),
+            ]}
+            onPlay={song => playSong({ artist: song.subtitle, title: song.title, uri: song.uri, art: song.image })}
+          />
         )}
 
         {/* The listener's own rows from their music app. */}
