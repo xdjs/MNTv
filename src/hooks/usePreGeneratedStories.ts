@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { usePlayer } from "@/contexts/PlayerContext";
 import { buildPreGenCacheKey, preparePreGenCacheEntry, PREGEN_INVOKE_TIMEOUT_MS } from "@/lib/preGenCachePrefill";
@@ -117,15 +117,6 @@ export function usePreGeneratedStories(
         .join("|"),
     [profile?.trackImages, maxStories],
   );
-  // Detect tier switches (vs initial mount). When the user explicitly
-  // changes tier — Casual → Curious — they want to see ALL stories
-  // re-warm with the new depth, not silently inherit any stray cache row
-  // that happens to exist for the new tier from a prior visit. On a
-  // detected tier switch we bypass cache + ledger checks for this run so
-  // every story flips through the warming animation and the server
-  // regenerates with whatever the latest Constitution / prompt looks
-  // like. Initial mount keeps the efficient cache-first path.
-  const prevTierRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!profile?.trackImages?.length) {
@@ -133,8 +124,6 @@ export function usePreGeneratedStories(
       return;
     }
     if (import.meta.env.DEV) console.log(`[Stories] effect run — ${profile.trackImages.length} top tracks, tier=${tier}`);
-    const tierSwitched = prevTierRef.current !== null && prevTierRef.current !== tier;
-    prevTierRef.current = tier;
     // Per-effect-run dedup. Local to this effect so a re-run (profile
     // re-hydration changing trackImages identity, etc.) starts fresh
     // and re-fires invokes that the previous cancelled run never
@@ -179,48 +168,41 @@ export function usePreGeneratedStories(
       );
 
       try {
-        // On a tier switch we deliberately skip the cache lookup so the
-        // user sees every story re-warm and the server regenerates with
-        // the new depth. `readyKeys` stays empty in that branch, which
-        // both leaves all five stories in the warming state and forces
-        // every story into `needsGen` below.
         const readyKeys = new Set<string>();
-        if (!tierSwitched) {
-          const { data: rows } = await supabase
-            .from("nugget_cache")
-            .select("track_id, status, nuggets, sources")
-            .or(likePatterns.map((p) => `track_id.ilike.${p}`).join(","));
+        const { data: rows } = await supabase
+          .from("nugget_cache")
+          .select("track_id, status, nuggets, sources")
+          .or(likePatterns.map((p) => `track_id.ilike.${p}`).join(","));
 
-          if (cancelled) return;
+        if (cancelled) return;
 
-          (rows || []).forEach((r) => {
-            // Require status='ready' AND a non-empty nuggets array. An
-            // empty 'ready' row would pin the story circle as "ready" but
-            // a tap would land on a blank Listen page — see the matching
-            // generatedAny check in the pre-gen invoke path below.
-            const nuggets = r.nuggets as unknown[] | null | undefined;
-            const hasContent = !!preparePreGenCacheEntry({ nuggets, sources: r.sources });
-            if (r.status === "ready" && hasContent) {
-              // Extract artist::title from track_id to match story.trackKey
-              const parts = String(r.track_id).split("::");
-              if (parts.length >= 3) {
-                readyKeys.add(`${parts[1]}::${parts[2]}`);
-              }
+        (rows || []).forEach((r) => {
+          // Require status='ready' AND a non-empty nuggets array. An
+          // empty 'ready' row would pin the story circle as "ready" but
+          // a tap would land on a blank Listen page — see the matching
+          // generatedAny check in the pre-gen invoke path below.
+          const nuggets = r.nuggets as unknown[] | null | undefined;
+          const hasContent = !!preparePreGenCacheEntry({ nuggets, sources: r.sources });
+          if (r.status === "ready" && hasContent) {
+            // Extract artist::title from track_id to match story.trackKey
+            const parts = String(r.track_id).split("::");
+            if (parts.length >= 3) {
+              readyKeys.add(`${parts[1]}::${parts[2]}`);
             }
-          });
+          }
+        });
 
-          // Flip ready flags ONLY for stories with a verified cache row
-          // (status='ready' AND non-empty nuggets). The ledger is used
-          // below to skip RE-FIRING pre-gen, but never to mark a story
-          // ready by itself — a stale ledger entry whose cache row is
-          // gone (TTL, manual cleanup, key drift) was the source of
-          // the "pink ring lies" bug Pete keeps hitting.
-          setStories((prev) =>
-            prev.map((s) =>
-              readyKeys.has(s.trackKey) ? { ...s, ready: true } : s,
-            ),
-          );
-        }
+        // Flip ready flags ONLY for stories with a verified cache row
+        // (status='ready' AND non-empty nuggets). The ledger is used
+        // below to skip RE-FIRING pre-gen, but never to mark a story
+        // ready by itself — a stale ledger entry whose cache row is
+        // gone (TTL, manual cleanup, key drift) was the source of
+        // the "pink ring lies" bug Pete keeps hitting.
+        setStories((prev) =>
+          prev.map((s) =>
+            readyKeys.has(s.trackKey) ? { ...s, ready: true } : s,
+          ),
+        );
 
         // 2. Kick off pre-gen for tracks WITHOUT a verified cache row.
         // We deliberately do NOT short-circuit on the ledger here:
@@ -228,10 +210,8 @@ export function usePreGeneratedStories(
         // upsert failure / row deleted) would otherwise leave the
         // story stuck warming forever. Re-firing on every session
         // until the cache is actually populated is the correct
-        // recovery path. On tier switch, regenerate ALL stories.
-        const needsGen = tierSwitched
-          ? seeded
-          : seeded.filter((s) => !readyKeys.has(s.trackKey));
+        // recovery path.
+        const needsGen = seeded.filter((s) => !readyKeys.has(s.trackKey));
         await runThrottled(needsGen, maxConcurrent, async (story) => {
           const kickKey = `${story.trackKey}::${tier}`;
           if (kickedOffThisRun.has(kickKey)) return;

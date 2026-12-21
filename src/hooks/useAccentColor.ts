@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 /**
  * Extracts the dominant vibrant colour from cover art and injects it as
  * --backdrop-color ONLY — it does NOT touch --primary / --neon-glow / --ring.
- * Those are owned by useTierAccent and must stay locked to the user's tier.
+ * Those stay on the brand accent set in index.css.
  */
 
 const DEFAULT_HSL = "330 90% 60%";
@@ -89,14 +89,14 @@ export function extractDominantHsl(imageUrl: string): Promise<string> {
 
 /**
  * Sets ONLY --backdrop-color from the cover art's dominant hue.
- * Does NOT touch --primary / --neon-glow / --ring (those belong to useTierAccent).
+ * Does NOT touch --primary / --neon-glow / --ring (those stay on the brand accent).
  */
 export function applyBackdropColor(hsl: string) {
   document.documentElement.style.setProperty("--backdrop-color", hsl);
 }
 
 /**
- * @deprecated Use useTierAccent for primary/glow colors.
+ * @deprecated Primary/glow colors come from the brand accent in index.css.
  * Kept for any legacy callers — now only sets --backdrop-color.
  */
 export function applyAccentColor(hsl: string) {

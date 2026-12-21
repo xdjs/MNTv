@@ -2,7 +2,8 @@ import { STAGING_STORIES } from "@/lib/stories/reader";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useUserProfile } from "@/hooks/useMusicNerdState";
 import { usePreGeneratedStories, type Story } from "@/hooks/usePreGeneratedStories";
-import { useTierGate } from "@/contexts/TierGateContext";
+import { usePreGenGate } from "@/contexts/PreGenGateContext";
+import { STORY_DEPTH } from "@/lib/storyDepth";
 import { selectStorySource, type StorySourceResult } from "@/lib/storySource";
 import { readVisited } from "@/lib/storyVisited";
 
@@ -11,10 +12,10 @@ import { readVisited } from "@/lib/storyVisited";
 // This closes the window where onboarding finishes but stories haven't begun
 // warming, which was the source of "I got to Browse and the rings were gray."
 //
-// TierGate: Pete asked for a tier-pick step on every login, BEFORE we burn
-// Gemini calls warming stories at whatever tier was last persisted. We pass
-// `null` to usePreGeneratedStories (which no-ops gracefully) until the user
-// has confirmed tier this session — that gating happens on /preparing.
+// PreGenGate: we pass `null` to usePreGeneratedStories (which no-ops
+// gracefully) until the listener has finished signing in this session, so a
+// profile left over in localStorage doesn't burn Gemini calls on the sign-in
+// screens. Connect and /preparing open the gate.
 //
 // Source cascade: stories are sourced from the user's recently-liked
 // tracks (15d → 30d → 60d → 365d → all liked → fall back to topTracks),
@@ -38,8 +39,7 @@ const StoriesContext = createContext<StoriesContextValue>({
 
 export function StoriesProvider({ children }: { children: ReactNode }) {
   const { profile } = useUserProfile();
-  const { tierConfirmed } = useTierGate();
-  const tier = (profile?.calculatedTier as "casual" | "curious" | "nerd") || "casual";
+  const { preGenAllowed } = usePreGenGate();
 
   // visited state is held in React
   // state (not read inside useMemo) — useMemo can be discarded by
@@ -69,18 +69,18 @@ export function StoriesProvider({ children }: { children: ReactNode }) {
   // already keys off trackImages content; this is the simplest way to
   // route the new source through without changing the hook's signature.
   const profileForPreGen = useMemo(() => {
-    if (STAGING_STORIES || !tierConfirmed || !profile) return null;
+    if (STAGING_STORIES || !preGenAllowed || !profile) return null;
     return { ...profile, trackImages: sourceResult.tracks };
-  }, [tierConfirmed, profile, sourceResult.tracks]);
+  }, [preGenAllowed, profile, sourceResult.tracks]);
 
-  const { stories, loading } = usePreGeneratedStories(profileForPreGen, { tier, maxStories: TARGET_STORY_COUNT });
+  const { stories, loading } = usePreGeneratedStories(profileForPreGen, { tier: STORY_DEPTH, maxStories: TARGET_STORY_COUNT });
 
   // DEV-only: log which cascade stage we're on.
   useEffect(() => {
     if (!import.meta.env.DEV) return;
-    if (!profile || !tierConfirmed) return;
+    if (!profile || !preGenAllowed) return;
     console.log(`[Stories] source=${sourceResult.source} (${sourceResult.tracks.length} tracks)`);
-  }, [sourceResult.source, sourceResult.tracks.length, profile, tierConfirmed]);
+  }, [sourceResult.source, sourceResult.tracks.length, profile, preGenAllowed]);
 
   return (
     <StoriesContext.Provider value={{ stories, loading, storySource: sourceResult.source }}>

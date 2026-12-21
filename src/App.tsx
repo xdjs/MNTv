@@ -27,13 +27,13 @@ const MusicNerdPrivyProvider = lazy(() =>
 );
 const NativeLogin = ({ children }: { children: ReactNode }) =>
   NATIVE ? <Suspense fallback={null}><MusicNerdPrivyProvider>{children}</MusicNerdPrivyProvider></Suspense> : <>{children}</>;
-// Eager-loaded: avoids Suspense flash on the OAuth → tier-picker handoff.
+// Eager-loaded: avoids Suspense flash on the OAuth → splash handoff.
 import PreparingExperience from "./pages/PreparingExperience";
 import { AuthProvider } from "./contexts/AuthContext";
 import { PlayerProvider } from "./contexts/PlayerContext";
 import { StoriesProvider } from "./contexts/StoriesContext";
 import { ArtistUpdatesProvider } from "./contexts/ArtistUpdatesContext";
-import { TierGateProvider } from "./contexts/TierGateContext";
+import { PreGenGateProvider } from "./contexts/PreGenGateContext";
 import NowPlayingBar from "./components/NowPlayingBar";
 import SpotifyReconnectBanner from "./components/SpotifyReconnectBanner";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -100,7 +100,7 @@ const App = () => (
       <BrowserRouter>
         <AuthProvider>
           <PlayerProvider>
-            <TierGateProvider>
+            <PreGenGateProvider>
               <StoriesProvider>
                 <ArtistUpdatesProvider>
                 <RefreshIndicatorProvider>
@@ -126,7 +126,7 @@ const App = () => (
                 </RefreshIndicatorProvider>
                 </ArtistUpdatesProvider>
               </StoriesProvider>
-            </TierGateProvider>
+            </PreGenGateProvider>
           </PlayerProvider>
         </AuthProvider>
       </BrowserRouter>

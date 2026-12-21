@@ -5,8 +5,7 @@ import MusicNerdLogo from "@/components/MusicNerdLogo";
 import { useUserProfile, getStoredProfile } from "@/hooks/useMusicNerdState";
 import { useFirstRunReadiness, MAX_WAIT_MS } from "@/hooks/useFirstRunReadiness";
 import { sanitizeRedirect } from "@/lib/routeUtils";
-import { useTierGate } from "@/contexts/TierGateContext";
-import type { UserProfile } from "@/mock/types";
+import { usePreGenGate } from "@/contexts/PreGenGateContext";
 
 /**
  * Splash shown between sign-in and Browse. Waits for the artist-updates
@@ -44,52 +43,14 @@ const STATUS_STEPS = [
   { threshold: 35_000, label: "Just a moment more" },                     // 35s — final stretch before timeout
 ];
 
-type Tier = NonNullable<UserProfile["calculatedTier"]>;
-
-const TIER_PICKER_OPTIONS: Array<{
-  id: Tier;
-  label: string;
-  desc: string;
-  emoji: string;
-  ringClass: string;
-  glowClass: string;
-}> = [
-  {
-    id: "casual",
-    label: "Casual Listener",
-    desc: "Just here for the vibes",
-    emoji: "🎵",
-    ringClass: "ring-green-500/30 hover:ring-green-400",
-    glowClass: "hover:shadow-[0_0_24px_rgba(34,197,94,0.25)]",
-  },
-  {
-    id: "curious",
-    label: "Curious Fan",
-    desc: "I like knowing the backstory",
-    emoji: "🎼",
-    ringClass: "ring-blue-500/30 hover:ring-blue-400",
-    glowClass: "hover:shadow-[0_0_24px_rgba(59,130,246,0.25)]",
-  },
-  {
-    id: "nerd",
-    label: "Hardcore Nerd",
-    desc: "Give me every detail",
-    emoji: "🎛️",
-    ringClass: "ring-pink-500/30 hover:ring-pink-400",
-    glowClass: "hover:shadow-[0_0_24px_rgba(236,72,153,0.25)]",
-  },
-];
-
 export default function PreparingExperience() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { profile } = useUserProfile();
-  const { tierConfirmed, confirmTier } = useTierGate();
+  const { preGenAllowed, allowPreGen } = usePreGenGate();
   // useFirstRunReadiness reads artist-updates context state; pre-gen
-  // doesn't kick off until tier is confirmed (StoriesContext +
-  // ArtistUpdatesContext gate on it). Calling the hook before
-  // confirmation is harmless — it just returns ready=false until the
-  // post-confirmation effect runs and progress lands.
+  // doesn't kick off until the gate opens (StoriesContext +
+  // ArtistUpdatesContext hold on it).
   const { ready, skipAvailable } = useFirstRunReadiness();
 
   // Deep-link support: a user signed in via /connect?redirect=/listen/xxx
@@ -107,15 +68,21 @@ export default function PreparingExperience() {
     }
   }, [profile, navigate]);
 
-  // Auto-advance once ready AND tier-confirmed. The tier-confirmed
-  // guard matters because `ready` can fire on stale artist-updates
-  // state before confirmation happens (the providers no-op pre-gen
-  // until confirmed, so they technically never enter "loading", which
-  // useFirstRunReadiness reads as "done"). Without this guard a fresh
-  // login would skip the tier picker entirely and land on Browse.
+  // A signed-in listener with a profile has finished onboarding, so
+  // warm-up may start. New listeners had the gate opened by Connect;
+  // this covers returning listeners, whose sign-in lands here directly.
   useEffect(() => {
-    if (ready && tierConfirmed) navigate(nextUrl, { replace: true });
-  }, [ready, tierConfirmed, navigate, nextUrl]);
+    if (profile && !preGenAllowed) allowPreGen();
+  }, [profile, preGenAllowed, allowPreGen]);
+
+  // Auto-advance once ready AND the gate is open. The gate guard matters
+  // because `ready` can fire on stale artist-updates state before the
+  // gate opens (the providers no-op pre-gen until then, so they
+  // technically never enter "loading", which useFirstRunReadiness reads
+  // as "done"). Without it a fresh login would skip the warm-up.
+  useEffect(() => {
+    if (ready && preGenAllowed) navigate(nextUrl, { replace: true });
+  }, [ready, preGenAllowed, navigate, nextUrl]);
 
   // Status-message timer — same pattern as SpotifySyncingOverlay so the
   // copy advances even when the underlying generation is silent
@@ -133,11 +100,10 @@ export default function PreparingExperience() {
   );
 
   // removed PageTransition wrapper here — its
-  // 500ms fade-in/scale-up made the OAuth-return → tier picker
-  // transition feel slow and "weird" (perceived as a loading state
-  // rather than a smooth handoff). The aurora gradient and the
-  // tier-picker section's own motion.div still animate in below;
-  // dropping the page-level animation lets the picker land instantly.
+  // 500ms fade-in/scale-up made the OAuth-return transition feel slow
+  // and "weird" (perceived as a loading state rather than a smooth
+  // handoff). The aurora gradient and the section's own motion.div
+  // still animate in below.
   return (
     <div>
       <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-black px-6">
@@ -155,60 +121,6 @@ export default function PreparingExperience() {
           }}
         />
 
-        {!tierConfirmed ? (
-          // Tier-pick step — required on every login. Pre-gen for stories
-          // and artist-updates is gated on `tierConfirmed` (see
-          // StoriesContext + ArtistUpdatesContext) so nothing warms up
-          // until the user picks a tier here. Returning users with a
-          // persisted tier still see this step; the persisted choice is
-          // visually marked as "current" so a quick tap keeps it.
-          <motion.div
-            key="tier-pick"
-            className="relative z-10 flex w-full max-w-md flex-col items-center gap-7 text-center"
-            initial={{ y: 8, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <MusicNerdLogo size={56} glow />
-            <div className="space-y-1.5">
-              <h1 className="text-2xl md:text-3xl font-black text-white tracking-tight font-nunito">
-                Pick your nerd level
-              </h1>
-              <p className="text-sm text-white/60">
-                We tune every fact and discovery to your tier — change it any time.
-              </p>
-            </div>
-            <div className="flex w-full flex-col gap-3">
-              {TIER_PICKER_OPTIONS.map((opt) => {
-                const isCurrent = profile?.calculatedTier === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    onClick={() => confirmTier(opt.id)}
-                    className={`flex items-start gap-3 md:gap-4 w-full rounded-2xl bg-white/[0.04] ring-1 px-4 md:px-5 py-3 md:py-4 text-left transition-all duration-200 ${opt.ringClass} ${opt.glowClass}`}
-                  >
-                    <span className="text-2xl md:text-3xl shrink-0">{opt.emoji}</span>
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <p className="text-base md:text-lg font-bold text-white">{opt.label}</p>
-                        {isCurrent && (
-                          <span className="text-[10px] uppercase tracking-widest text-white/50 px-1.5 py-0.5 rounded-full bg-white/5">
-                            current
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs md:text-sm text-white/55">{opt.desc}</p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            <p className="text-[11px] uppercase tracking-widest text-white/30">
-              Tier choice runs every login
-            </p>
-          </motion.div>
-        ) : (
           <motion.div
             key="warming"
             className="relative z-10 flex w-full max-w-sm flex-col items-center gap-6 text-center"
@@ -280,7 +192,6 @@ export default function PreparingExperience() {
               </button>
             )}
           </motion.div>
-        )}
       </div>
     </div>
   );

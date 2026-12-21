@@ -24,18 +24,18 @@ export function LazyFallback() {
 
 /**
  * ProtectedRoute — requires both a Supabase session AND a local
- * profile (tier selected). Two-step triage:
+ * profile (onboarding finished). Two-step triage:
  *
  *   - no session → /connect (sign in first; ?redirect= preserves the
  *     target so the user lands back where they started after OAuth +
- *     tier select)
+ *     the profile save)
  *   - session, no profile → /connect (the mid-onboarding state: Apple
  *     Music anonymous session or a Spotify user who closed the tab
- *     before tier pick; same ?redirect= behavior)
+ *     before onboarding finished; same ?redirect= behavior)
  *   - session + profile → render the protected content
  *
  * The session-alone gate was considered and rejected: Browse.tsx and
- * Listen.tsx dereference profile fields (`calculatedTier`, taste data)
+ * Listen.tsx dereference profile fields (taste data)
  * and would crash on a direct-navigation bookmark from a mid-onboarding
  * user. Enforcing at the route gate closes that class of bug without
  * per-page null checks.
@@ -60,7 +60,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
  * RootRoute — triages signed-in users between `/browse` and `/connect`.
  *
  * Reads the profile via `useUserProfile` so the redirect is reactive:
- * when `handleTierSelect` saves the profile and dispatches the updated
+ * when `finishOnboarding` saves the profile and dispatches the updated
  * event, this effect re-evaluates and pulls the user forward to
  * `/browse` on the next render. Prior sync `getStoredProfile()` reads
  * weren't reactive — they relied on Connect.tsx calling `navigate()`
@@ -70,7 +70,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
  *   - loading    → spinner
  *   - no session → Onboarding
  *   - session + profile → /browse
- *   - session no profile → /connect (tier-less user finishes onboarding)
+ *   - session no profile → /connect (profile-less user finishes onboarding)
  */
 export function RootRoute() {
   const { session, loading: authLoading } = useAuth();

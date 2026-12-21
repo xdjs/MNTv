@@ -5,7 +5,8 @@ import {
   useArtistUpdates,
   type ArtistUpdateGroup,
 } from "@/hooks/useArtistUpdates";
-import { useTierGate } from "@/contexts/TierGateContext";
+import { usePreGenGate } from "@/contexts/PreGenGateContext";
+import { STORY_DEPTH } from "@/lib/storyDepth";
 import { useReleasePreGen } from "@/hooks/useReleasePreGen";
 
 /**
@@ -17,7 +18,7 @@ import { useReleasePreGen } from "@/hooks/useReleasePreGen";
  *
  * For returning users, the profile is in localStorage at mount time,
  * so pre-gen fires immediately and Browse is usually warm by first
- * render. For new users, pre-gen fires as soon as `handleTierSelect`
+ * render. For new users, pre-gen fires as soon as onboarding
  * saves the profile — during the ~1–2s navigation to Browse, the
  * edge function is already working. On cold starts it's still racey
  * (Gemini's ~5s latency vs. page navigation), but the skeleton state
@@ -43,21 +44,18 @@ const ArtistUpdatesContext = createContext<ArtistUpdatesContextValue>({
 
 export function ArtistUpdatesProvider({ children }: { children: ReactNode }) {
   const { profile } = useUserProfile();
-  const { tierConfirmed } = useTierGate();
-  const tier = (profile?.calculatedTier as "casual" | "curious" | "nerd") || "casual";
+  const { preGenAllowed } = usePreGenGate();
   // Mirror StoriesProvider: hold off on the artist-updates fan-out until
-  // the user has confirmed tier this session, so the warm-up runs at the
-  // right tier and we don't burn Gemini at the previously-persisted tier
-  // when the user intends to switch on this login.
-  const profileForUpdates = tierConfirmed ? profile : null;
-  const { groups, loading, totalCount, readyCount } = useArtistUpdates(profileForUpdates, { tier });
+  // the listener has finished signing in this session.
+  const profileForUpdates = preGenAllowed ? profile : null;
+  const { groups, loading, totalCount, readyCount } = useArtistUpdates(profileForUpdates, { tier: STORY_DEPTH });
   // Pre-gen the first nugget for any new-release / collab tracks
   // surfaced by the rail, mirroring the stories-rail pattern. Without
   // this, tapping a NEW RELEASE card lands on a Listen page with a
   // cold cache (Pete's "and then trigger the rest of the nuggets to
-  // start generating" expectation breaks here too). Gated on
-  // tierConfirmed so we don't pre-gen at a stale tier.
-  useReleasePreGen(groups, tier, tierConfirmed && !STAGING_STORIES);
+  // start generating" expectation breaks here too). Held behind the
+  // same gate as the fan-out above.
+  useReleasePreGen(groups, STORY_DEPTH, preGenAllowed && !STAGING_STORIES);
   return (
     <ArtistUpdatesContext.Provider value={{ groups, loading, totalCount, readyCount }}>
       {children}

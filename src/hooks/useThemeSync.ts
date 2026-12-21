@@ -1,14 +1,11 @@
 import { useAccentColor } from "./useAccentColor";
-import { useTierAccent } from "./useTierAccent";
 
 /**
- * Combines useTierAccent (--primary/--neon-glow/--ring from user tier)
- * and useAccentColor (--backdrop-color from cover art) into a single call.
+ * Syncs --backdrop-color to the cover art. --primary / --neon-glow / --ring
+ * stay on the brand accent set in index.css.
  *
  * Use on pages that display both a player and cover art (e.g. Listen).
- * For pages with no cover art (e.g. Browse), call useTierAccent() directly.
  */
-export function useThemeSync(coverArtUrl?: string, tier?: string) {
-  useTierAccent(tier);
+export function useThemeSync(coverArtUrl?: string) {
   useAccentColor(coverArtUrl);
 }

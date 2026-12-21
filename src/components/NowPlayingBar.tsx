@@ -20,8 +20,8 @@ export default function NowPlayingBar() {
 
   // Don't show on Listen page (has its own bar), companion pages (phone
   // QR experience), or anywhere in the onboarding / auth funnel. The
-  // bar showing up during Spotify's approve screen or on the tier
-  // picker is distracting and competes with primary UI the user is
+  // bar showing up during Spotify's approve screen or on the connect
+  // screen is distracting and competes with primary UI the user is
   // supposed to be focused on.
   const hiddenRoute = location.pathname.startsWith("/listen/")
     || location.pathname.startsWith("/companion/")

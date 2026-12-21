@@ -13,7 +13,7 @@ import { useMusicNerdPhoto } from "@/lib/native/useMusicNerdPhoto";
 import NativeWelcome from "./NativeWelcome";
 import logo from "@/assets/musicnerd-logo.png";
 import { useUserProfile } from "@/hooks/useMusicNerdState";
-import type { UserProfile } from "@/mock/types";
+import { STORY_DEPTH } from "@/lib/storyDepth";
 import { useNativeSession } from "@/lib/native/useNativeSession";
 import { buildListenRoute } from "@/lib/listenRoute";
 import { STAGING_STORIES } from "@/lib/stories/reader";
@@ -28,13 +28,6 @@ import { useChosenService, saveChosenService, useNativeMusic, type NativeService
 import { hasSkippedLogin, setSkippedLogin as rememberGuest } from "@/lib/native/service";
 import NativeServicePicker, { AppleMusicBadge } from "./NativeServicePicker";
 import { cn } from "@/lib/utils";
-
-type Tier = UserProfile["calculatedTier"];
-const TIERS: { id: Tier; label: string; blurb: string }[] = [
-  { id: "casual", label: "Casual", blurb: "3 stories per song: the highlights." },
-  { id: "curious", label: "Curious", blurb: "6 stories per song: how it came together." },
-  { id: "nerd", label: "Nerd", blurb: "9 stories per song: the deepest cuts." },
-];
 
 export default function NativeHome() {
   const navigate = useNavigate();
@@ -56,15 +49,12 @@ export default function NativeHome() {
   const entered = musicNerd.authenticated || skippedLogin;
   const session = useNativeSession(entered && !!service);
   const music = useNativeMusic(entered && session.ready ? service : null, true);
-  // Local state drives the toggle so it responds on tap, independent of
-  // when the saved profile round-trips (DB hydration can lag behind).
-  const [tier, setTier] = useState<Tier>(profile?.calculatedTier ?? "curious");
 
-  // Only the original tiered feed persists a legacy taste profile.
+  // Only the original generated feed persists a legacy taste profile.
   useEffect(() => {
     if (STAGING_STORIES || !entered || !session.ready || !service || profile?.streamingService === service) return;
-    void saveProfile({ ...(profile ?? {}), streamingService: service, calculatedTier: tier });
-  }, [entered, session.ready, service, profile, saveProfile, tier]);
+    void saveProfile({ ...(profile ?? {}), streamingService: service, calculatedTier: STORY_DEPTH });
+  }, [entered, session.ready, service, profile, saveProfile]);
 
   const listen = (t: { artist: string; title: string; album?: string; uri?: string; art?: string }) =>
     navigate(buildListenRoute({ ...t, streamingService: service }));
@@ -93,11 +83,6 @@ export default function NativeHome() {
     : DEMO_TRACKS.slice(0, 12).map(t => ({
       artist: t.artist, title: t.title, album: t.album, uri: getDemoTrackUri(t, service ?? undefined), art: t.coverArtUrl,
     }));
-
-  const pickTier = (id: Tier) => {
-    setTier(id);
-    saveProfile({ ...(profile ?? { streamingService: service ?? ("Spotify" as const) }), calculatedTier: id });
-  };
 
   // Splash until Privy knows whether there's a session (so a logged-in
   // listener never sees the welcome screen flash), then welcome or home.
@@ -321,36 +306,6 @@ export default function NativeHome() {
                   </button>
                 </div>
               )}
-
-              {!STAGING_STORIES && (<>
-                <p className="mt-7 text-[13px] font-semibold text-white/50">How deep do you want to go?</p>
-                <div className="mt-2 flex gap-1 rounded-full bg-white/10 p-1 text-sm">
-                  {TIERS.map((t) => (
-                    <button
-                      key={t.id}
-                      onClick={() => pickTier(t.id)}
-                      aria-pressed={tier === t.id}
-                      className={cn("relative flex-1 rounded-full py-2 transition-colors", tier === t.id ? "font-semibold text-black" : "text-white/70")}
-                    >
-                      {tier === t.id && (
-                        <motion.span layoutId="tier-pill" className="absolute inset-0 rounded-full bg-white"
-                          transition={{ type: "spring", stiffness: 500, damping: 35 }} />
-                      )}
-                      <span className="relative">{t.label}</span>
-                    </button>
-                  ))}
-                </div>
-                <AnimatePresence mode="wait">
-                  <motion.p
-                    key={tier}
-                    initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }}
-                    transition={{ duration: 0.18 }}
-                    className="mt-2 text-center text-[13px] text-white/60"
-                  >
-                    {TIERS.find((t) => t.id === tier)?.blurb}
-                  </motion.p>
-                </AnimatePresence>
-              </>)}
 
               <p className="mt-7 text-[13px] font-semibold text-white/50">Music plays in</p>
               <div className="mt-2 flex gap-1 rounded-full bg-white/10 p-1 text-sm">

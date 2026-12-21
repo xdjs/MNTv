@@ -35,7 +35,7 @@ interface UseSpotifyPostSigninSyncOptions {
  * pattern is the fix.
  *
  * The patch is EPHEMERAL — this hook does NOT call `saveProfile`.
- * `handleTierSelect` in Connect.tsx is still the single write point
+ * `finishOnboarding` in Connect.tsx is still the single write point
  * for the localStorage profile, preserving the invariant
  * "profile exists = onboarding complete" that the route gate depends
  * on.

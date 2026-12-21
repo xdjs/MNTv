@@ -37,7 +37,7 @@ import { useUserProfile } from "@/hooks/useMusicNerdState";
 import { withAppleStorefront, readAppleStorefront } from "@/lib/appleStorefront";
 import { isNuggetOnScreen } from "@/lib/nuggetVisibility";
 import { pickNextTrack, type SpotifyTrackResult } from "@/lib/skipCascade";
-import { useTierAccent } from "@/hooks/useTierAccent";
+import { STORY_DEPTH } from "@/lib/storyDepth";
 import PageTransition from "@/components/PageTransition";
 import { isNativeApp, SpotifyRemote } from "@/lib/native/spotifyRemote";
 import spotifyLogo from "@/assets/spotify-logo.svg";
@@ -52,7 +52,7 @@ export default function Listen() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const { profile, saveProfile } = useUserProfile();
+  const { profile } = useUserProfile();
 
   // ── Track parsing — demo IDs or real::<artist>::<title>::<album>::<uri> ──
   const realTrackMeta = useMemo(() => {
@@ -552,8 +552,7 @@ export default function Listen() {
   }, [player.play]);
 
   // AI-generated nuggets with real sources
-  const tier = (profile?.calculatedTier as "casual" | "curious" | "nerd") || "casual";
-  useTierAccent(tier);
+  const tier = STORY_DEPTH;
   const artistImageUrl = (track?.artist && profile?.artistImages?.[track.artist]) || track?.coverArtUrl || "";
   // Display string for the UI — joins primary + collaborators with ", ".
   // Kept separate from `track.artist` because the latter is the cache
@@ -1320,7 +1319,7 @@ export default function Listen() {
   }, [dismissedNuggets, nuggetPositionMap]);
 
   // Must be called unconditionally — before any early returns
-  useThemeSync(waitingForSong ? "" : effectiveCoverArt, tier);
+  useThemeSync(waitingForSong ? "" : effectiveCoverArt);
 
   if (waitingForSong) {
     return (
@@ -1419,13 +1418,12 @@ export default function Listen() {
                 hasNuggets={nuggetOnScreen}
                 shortId={companionReady ? shortId : null}
                 trackId={trackId}
-                tier={tier}
                 listenCount={listenCount}
                 focusZone={focusZone}
                 topFocusIndex={topFocusIndex}
                 onCompanionClick={() => {
                   if (companionReady && shortId) {
-                    window.open(`${window.location.origin}/c/${shortId}?tier=${tier}&listen=${listenCount}`, "_blank");
+                    window.open(`${window.location.origin}/c/${shortId}?listen=${listenCount}`, "_blank");
                   }
                 }}
               />
@@ -1667,7 +1665,7 @@ export default function Listen() {
             className="fixed bottom-6 right-6 z-10 hover:opacity-90 transition-opacity rounded-xl overflow-hidden"
           >
             <QRCode
-              value={`${window.location.origin}/c/${shortId}?tier=${tier}&listen=${listenCount}`}
+              value={`${window.location.origin}/c/${shortId}?listen=${listenCount}`}
               size={100}
               qrStyle="dots"
               fgColor="#ffffff"
@@ -1689,12 +1687,6 @@ export default function Listen() {
               listenCount={listenCount}
               trackKey={track ? `${track.artist}::${track.title}` : undefined}
               onClose={() => setDevOpen(false)}
-              currentTier={tier}
-              onTierChange={(newTier) => {
-                if (profile) {
-                  saveProfile({ ...profile, calculatedTier: newTier });
-                }
-              }}
               onResetHistory={async () => {
                 if (!track) return;
                 const trackKey = `${track.artist}::${track.title}`;
@@ -1819,13 +1811,12 @@ export default function Listen() {
             hasNuggets={nuggetOnScreen}
             shortId={companionReady ? shortId : null}
             trackId={trackId}
-            tier={tier}
             listenCount={listenCount}
             focusZone={focusZone}
             topFocusIndex={topFocusIndex}
             onCompanionClick={() => {
               if (companionReady && shortId) {
-                window.open(`${window.location.origin}/c/${shortId}?tier=${tier}&listen=${listenCount}`, "_blank");
+                window.open(`${window.location.origin}/c/${shortId}?listen=${listenCount}`, "_blank");
               }
             }}
           />
