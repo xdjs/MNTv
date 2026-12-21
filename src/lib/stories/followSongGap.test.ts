@@ -12,6 +12,26 @@ let asked: Set<string>;
 beforeEach(() => { asked = new Set(); });
 const ids = (apply: ReturnType<typeof vi.fn>) => apply.mock.calls.at(-1)?.[0].stories.map((s: { id: string }) => s.id);
 
+it("puts the song's stories straight after the card being read, and first when no card is up", async () => {
+  const { setCurrentCard } = await import("./currentCard");
+  const run = async (reading: string | undefined) => {
+    setCurrentCard(reading);
+    const initial = feed({ stories: [story("a1"), story("a2"), story("a3")] });
+    initial.songGap.refresh.mockResolvedValueOnce({
+      stories: [story("s1"), story("s2"), story("a1"), story("a2"), story("a3")], generating: false,
+    });
+    const apply = vi.fn();
+    await followSongGap(initial as never, signal, apply, new Set(), vi.fn(async () => "queued" as const));
+    setCurrentCard(undefined);
+    return ids(apply);
+  };
+  // Reading the second card: it stays second, and the song is next.
+  expect(await run("a2")).toEqual(["a1", "a2", "s1", "s2", "a3"]);
+  expect(await run("a1")).toEqual(["a1", "s1", "s2", "a2", "a3"]);
+  // The story view is not open: the song leads when it is.
+  expect(await run(undefined)).toEqual(["s1", "s2", "a1", "a2", "a3"]);
+});
+
 it("asks once for the song with its Spotify track, keeps the stories on screen, and adds the song's behind them", async () => {
   const submit = vi.fn(async () => "queued" as const);
   const initial = feed();
@@ -22,7 +42,8 @@ it("asks once for the song with its Spotify track, keeps the stories on screen, 
   await followSongGap(initial as never, signal, apply, asked, submit);
   expect(submit).toHaveBeenCalledWith("kygo", expect.anything(), { track: "Remind Me to Forget", song });
   expect(apply.mock.calls[0][0]).toMatchObject({ generating: true, stories: [{ id: "a1" }, { id: "a2" }] });
-  expect(ids(apply)).toEqual(["a1", "a2", "s1"]);
+  // No card is up in this test, so the song's story leads.
+  expect(ids(apply)).toEqual(["s1", "a1", "a2"]);
   // The song is keyed by its Spotify track, so a respelled title is the same song.
   const again = feed();
   again.songGap.title = "REMIND ME TO FORGET (feat. Miguel)";
@@ -39,7 +60,7 @@ it("rejoins a job already writing after the feed is read again, without asking t
   const apply = vi.fn();
   await followSongGap(initial as never, signal, apply, asked, submit);
   expect(submit).not.toHaveBeenCalled();
-  expect(ids(apply)).toEqual(["a1", "a2", "s1"]);
+  expect(ids(apply)).toEqual(["s1", "a1", "a2"]);
   // Paused, with nothing to submit: a running job is still followed.
   const paused = feed({ generating: true });
   paused.songGap.refresh.mockResolvedValueOnce({ stories: [story("a1"), story("a2"), story("s1")], generating: false });
@@ -58,7 +79,7 @@ it("waits out another song's job for the same artist, then asks for this one", a
   await followSongGap(initial as never, signal, apply, asked, submit);
   expect(submit).toHaveBeenCalledTimes(2);
   expect(asked.has("kygo|" + song)).toBe(true);
-  expect(ids(apply)).toEqual(["a1", "a2", "s1"]);
+  expect(ids(apply)).toEqual(["s1", "a1", "a2"]);
 });
 
 it("uses up the ask only when the relay answered, and leaves the feed alone when there is nothing to do", async () => {
