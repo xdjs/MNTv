@@ -42,6 +42,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private let player = MPMusicPlayerController.systemMusicPlayer
     private var observing = false
+    private var playRequest = 0                           // the latest queue asked for; main thread only
     private var hadItem = false
     private var artCache: [String: String] = [:]          // store id → art URL / data URL
     private var containers: [String: Any] = [:]           // "apple:album:…" → MusicKit item, for play()
@@ -117,15 +118,37 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
         if kind == "song" {
             DispatchQueue.main.async {
+                self.playRequest += 1
+                let request = self.playRequest
                 self.player.setQueue(with: MPMusicPlayerStoreQueueDescriptor(storeIDs: [id]))
                 self.player.prepareToPlay { error in
-                    if let error { call.reject("Apple Music couldn't play this song: \(error.localizedDescription)"); return }
-                    self.player.play()
-                    call.resolve()
+                    DispatchQueue.main.async {
+                        // A newer pick replaced this one: it reports for itself.
+                        guard request == self.playRequest else { call.resolve(); return }
+                        guard let error else {
+                            self.player.play()
+                            call.resolve()
+                            self.continueAfter(id, request)
+                            return
+                        }
+                        // The player often reports a loading error for a song that then
+                        // plays. Believe it only if the song is not there a moment later.
+                        self.player.play()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            if request != self.playRequest || self.player.nowPlayingItem?.playbackStoreID == id {
+                                call.resolve()
+                                if request == self.playRequest { self.continueAfter(id, request) }
+                            } else {
+                                call.reject("Apple Music couldn't play this song: \(error.localizedDescription)")
+                            }
+                        }
+                    }
                 }
             }
             return
         }
+        // Any other queue replaces a picked song and what would have followed it.
+        DispatchQueue.main.async { self.playRequest += 1 }
 
         // Albums, playlists and stations go through MusicKit's system player.
         Task {
@@ -149,6 +172,33 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
             } catch {
                 call.reject("Apple Music couldn't play this: \(error.localizedDescription)")
             }
+        }
+    }
+
+    /// A song picked on its own is followed by music like it, the way Apple Music's
+    /// autoplay does: its station, or failing that more by the same artist.
+    private func continueAfter(_ id: String, _ request: Int) {
+        Task {
+            do {
+                var songRequest = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
+                songRequest.properties = [.station, .artists]
+                guard let song = try await songRequest.response().items.first else { return }
+                let stillThis = await MainActor.run { request == self.playRequest }
+                guard stillThis else { return }
+                if let station = song.station {
+                    do {
+                        try await SystemMusicPlayer.shared.queue.insert(station, position: .tail)
+                        return
+                    } catch {}
+                }
+                guard let artist = try await song.artists?.first?.with([.topSongs]) else { return }
+                let more = (artist.topSongs ?? []).map { $0.id.rawValue }.filter { $0 != id }.prefix(25)
+                guard !more.isEmpty else { return }
+                await MainActor.run {
+                    guard request == self.playRequest else { return }
+                    self.player.append(MPMusicPlayerStoreQueueDescriptor(storeIDs: Array(more)))
+                }
+            } catch {}
         }
     }
 
