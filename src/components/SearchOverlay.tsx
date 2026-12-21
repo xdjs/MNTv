@@ -183,7 +183,7 @@ export default function SearchOverlay({ open, onClose }: Props) {
                           {searchResults!.tracks.map((t, i) => (
                             <button
                               key={`${t.artist}-${t.title}-${i}`}
-                              onClick={() => { onClose(); navigate(buildTrackRoute(t)); }}
+                              onClick={() => { onClose(); navigate(buildTrackRoute(t), { state: { play: true } }); }}
                               className="flex w-full items-center gap-4 rounded-xl p-3 transition-colors hover:bg-foreground/5 text-left"
                             >
                               {t.imageUrl ? (

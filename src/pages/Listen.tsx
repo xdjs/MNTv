@@ -541,6 +541,17 @@ export default function Listen() {
     player.loadTrack({ trackUri });
   }, [trackUri, isExternalListenMode]);
 
+  // A song picked from search plays, even when it is the current song and paused.
+  // Opening the story from the floating player leaves the pause as it is.
+  const resumedFor = useRef<string>();
+  useEffect(() => {
+    const picked = (location.state as { play?: boolean } | null)?.play;
+    if (!picked || isExternalListenMode || !trackUri || resumedFor.current === location.key) return;
+    if (spotifyStateTrack?.spotifyUri !== trackUri) return;
+    resumedFor.current = location.key;
+    if (!player.isPlaying) player.play();
+  }, [location.key, location.state, trackUri, isExternalListenMode, spotifyStateTrack?.spotifyUri]);
+
   const play = player.play;
   const seek = player.seek;
   const toggle = player.toggle;

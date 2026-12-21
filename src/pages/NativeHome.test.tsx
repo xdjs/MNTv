@@ -117,19 +117,21 @@ it("offers the API switch in Profile in the internal build only", async () => {
   expect(screen.getByText("Staging · musicnerd-api-staging.vercel.app")).toBeVisible();
 });
 
-it("resumes a paused song when its story is opened from the top card, and leaves a playing one alone", async () => {
+it("resumes a paused song when it is picked from a row, leaves a playing one alone, and has no now-playing card", async () => {
   saveChosenService("Apple Music");
   setSkippedLogin(true);
   const song = { artist: "Turnover", title: "Humming", album: "Peripheral Vision", uri: "apple:song:1493926984" };
   playing.nowPlaying = { ...song, isPaused: true };
   renderHome();
-  await tap(/The story/);
+  expect(screen.queryByText(/The story/)).toBeNull();
+  expect(screen.queryByText(/Pick up where you left off/)).toBeNull();
+  await tap(/Humming/);
   expect(playing.toggle).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("status").textContent).toContain("/listen/");
   cleanup();
   playing.toggle.mockClear();
   playing.nowPlaying = { ...song, isPaused: false };
   renderHome();
-  await tap(/The story/);
+  await tap(/Humming/);
   expect(playing.toggle).not.toHaveBeenCalled();
 });
