@@ -126,6 +126,20 @@ describe("public Stories reader", () => {
     ]);
   });
 
+  it("labels a story as the song's when it names the song without its leading article", async () => {
+    const t = (n: number, headline: string) => ({ ...story, kind: "track", id: `dddddddd-0000-4000-8000-00000000000${n}`, headline });
+    // Seen on an iPhone against staging (2026-12-21): "The Wall Street Shuffle" written as "Wall Street Shuffle".
+    const ofSong = t(1, "The Band passed on writing lyrics for \u201cWall Street Shuffle\u201d");
+    const ofAlbum = t(2, "The Band recorded the album in Nashville");
+    serve({ track: [ofSong, ofAlbum] });
+    const feed = await readStories({ ...request, track: "The Wall Street Shuffle" }, signal);
+    expect(feed.stories.map(s => [s.headline, !!s.ofAlbum])).toEqual([[ofSong.headline, false], [ofAlbum.headline, true]]);
+    // A one-word remainder is too ordinary to trust: "The End" is not named by "the end of the tour".
+    const tour = t(3, "The Band fell out before the tour's end");
+    serve({ track: [tour] });
+    expect((await readStories({ ...request, track: "The End" }, signal)).stories.map(s => !!s.ofAlbum)).toEqual([true]);
+  });
+
   it("shows an artist's stories that name the song being played first, and never guesses from a short or lowercase match", async () => {
     const plain = { ...story, id: "bbbbbbbb-0000-4000-8000-000000000001", headline: "The Band toured Europe" };
     const about = { ...story, id: "bbbbbbbb-0000-4000-8000-000000000002", headline: "The Band wrote Song & Dance on a ferry" };

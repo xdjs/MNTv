@@ -133,6 +133,16 @@ const said = (text: string) => " " + text.normalize("NFKC").toLowerCase().replac
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
 
 /**
+ * A title as a story would say it: often without its leading "The" ("Wall Street Shuffle" for
+ * "The Wall Street Shuffle"). The article stays when only one word would be left ("The End").
+ */
+function saidTitle(title: string) {
+  const whole = said(title);
+  const bare = whole.replace(/^ (the|a|an) /, " ");
+  return bare.trim().includes(" ") ? bare : whole;
+}
+
+/**
  * A story researched for the song, or an artist's story that names it, is about the song.
  * One researched for the song that never names it is about what surrounds the song, most
  * often its album (Pete, 2026-12-21): it keeps its place with the song's stories and says so.
@@ -140,7 +150,7 @@ const said = (text: string) => " " + text.normalize("NFKC").toLowerCase().replac
 function aboutSong(story: PublishedStory, title: string, artists: string[]): PublishedStory {
   const text = story.headline + "\n" + story.text;
   if (story.kind === "track") {
-    return !title || said(text).includes(said(title)) ? { ...story, song: true } : { ...story, song: true, ofAlbum: true };
+    return !title || said(text).includes(saidTitle(title)) ? { ...story, song: true } : { ...story, song: true, ofAlbum: true };
   }
   return story.kind === "artist" && namesSong(text, title, artists) ? { ...story, song: true } : story;
 }
