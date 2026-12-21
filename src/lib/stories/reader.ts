@@ -84,7 +84,7 @@ export function sameLabel(a: string, b: string) {
 }
 
 // Artist IDs differ between the APIs. Look the artist up again on every read.
-async function resolveArtist(api: StoriesApi, { provider, id, name }: ArtistCredit, signal: AbortSignal) {
+export async function resolveArtist(api: StoriesApi, { provider, id, name }: ArtistCredit, signal: AbortSignal) {
   const spotify = provider === "spotify";
   if (!(spotify ? /^[a-zA-Z0-9]{22}$/ : /^[1-9]\d*$/).test(id) || !name.trim()) return;
   // On the current API an unqualified name may create an artist. Request

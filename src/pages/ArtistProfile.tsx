@@ -9,6 +9,10 @@ import { supabase } from "@/integrations/supabase/client";
 import PageTransition from "@/components/PageTransition";
 import TileRow from "@/components/TileRow";
 import LatestFactsSection from "@/components/LatestFactsSection";
+import ArtistDiscography from "@/components/ArtistDiscography";
+import ArtistLinksSection from "@/components/ArtistLinksSection";
+import { useArtistLinks } from "@/hooks/useArtistLinks";
+import type { Release } from "@/lib/discography";
 import { useArtistImage } from "@/hooks/useArtistImage";
 import { useArtistLatestFacts } from "@/hooks/useArtistLatestFacts";
 import { useUserProfile } from "@/hooks/useMusicNerdState";
@@ -260,7 +264,7 @@ function RealArtistProfile({
     durationMs: t.durationMs,
   })), [topTracks]);
 
-  const albumTiles = useMemo(() => albums.map((a, i) => {
+  const albumTiles = useMemo((): Release[] => albums.map((a, i) => {
     // Album URI formats: spotify:album:XYZ / apple:album:123.
     // Extract the ID per-service so the album-detail route uses the
     // right prefix and the downstream call hits the right catalog.
@@ -278,7 +282,9 @@ function RealArtistProfile({
       id: `real-album-${i}`,
       imageUrl: a.imageUrl,
       title: a.name,
-      subtitle: a.releaseDate.slice(0, 4),
+      releaseDate: a.releaseDate || "",
+      albumType: a.albumType || "album",
+      totalTracks: a.totalTracks || 0,
       href: catalogAlbumId
         ? `/album/${service}::${catalogAlbumId}::${encodeURIComponent(stableName)}::${stableId}`
         : "#",
@@ -338,7 +344,7 @@ interface RealInnerProps {
   tracksUnavailable?: boolean;
   artist: RealArtistData["artist"];
   trackTiles: { artistId?: string; collaborators?: string[]; id: string; title: string; artist: string; album: string; imageUrl: string; uri: string; durationMs: number }[];
-  albumTiles: { id: string; imageUrl: string; title: string; subtitle: string; href: string }[];
+  albumTiles: Release[];
   relatedTiles: { id: string; imageUrl: string; title: string; subtitle: string; href: string }[];
 }
 
@@ -357,12 +363,16 @@ function RealArtistProfileInner({ service, artist, trackTiles, tracksLabel, trac
     service,
   );
 
+  // The artist's Music Nerd links; empty unless the Stories reader is on.
+  const artistLinks = useArtistLinks(artist.name, artist.id, service);
+
+  // Discography is its own section (search, groups); the arrow-key rows
+  // below cover the remaining horizontal rail.
   const tileRows = useMemo(() => {
-    const rows: { label: string; items: typeof albumTiles; tileSize: "sm" | "md" | "lg" }[] = [];
-    if (albumTiles.length > 0) rows.push({ label: "Discography", items: albumTiles, tileSize: "md" });
+    const rows: { label: string; items: typeof relatedTiles; tileSize: "sm" | "md" | "lg" }[] = [];
     if (relatedTiles.length > 0) rows.push({ label: "Fans Also Like", items: relatedTiles, tileSize: "lg" });
     return rows;
-  }, [albumTiles, relatedTiles]);
+  }, [relatedTiles]);
 
   type ZoneType = 'header' | 'tracks' | number;
   const [zone, setZone] = useState<ZoneType>('header');
@@ -546,6 +556,10 @@ function RealArtistProfileInner({ service, artist, trackTiles, tracksLabel, trac
           Songs are temporarily unavailable. Please try again.
         </p>
       )}
+
+      <ArtistDiscography releases={albumTiles} />
+
+      <ArtistLinksSection sections={artistLinks} />
 
       {/* Tile rows */}
       {tileRows.map((row, i) => (
