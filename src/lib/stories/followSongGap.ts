@@ -30,6 +30,7 @@ export async function followSongGap(
   const key = songGapKey(initial);
   if (!gap || signal.aborted) return;
   const shown = initial.stories.map(story => story.id);
+  let lastNew = "";
   let writing = initial.generating;
   try {
     for (let round = 0; round < 2; round++) {
@@ -54,8 +55,12 @@ export async function followSongGap(
         // under them (Pete, 2026-12-21). With no card up yet, they lead.
         const fresh = current.stories.filter(story => !shown.includes(story.id));
         const kept = shown.flatMap(id => current.stories.find(story => story.id === id) ?? []);
-        const at = kept.findIndex(story => story.id === currentCard()) + 1;
+        // They arrive one at a time: each joins the ones before it, so the song's cards stay
+        // together, and never behind a card the listener has already moved past them to.
+        const index = (id: string) => kept.findIndex(story => story.id === id);
+        const at = Math.max(index(currentCard()), index(lastNew)) + 1;
         const stories: PublishedStory[] = [...kept.slice(0, at), ...fresh, ...kept.slice(at)];
+        if (fresh.length) lastNew = fresh[fresh.length - 1].id;
         const added = fresh.length > 0;
         shown.splice(0, shown.length, ...stories.map(story => story.id));
         if (added || !current.generating) apply({ ...current, stories });
