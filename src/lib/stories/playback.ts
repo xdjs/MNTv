@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { readAppleStorefront } from "@/lib/appleStorefront";
-import { sameLabel, type StoryRequest } from "./reader";
+import { mentions, sameLabel, type StoryRequest } from "./reader";
 import { appleRecordingCredit, stagingTracks } from "./stagingCatalog";
 import { spotifyRecordingArtist } from "./spotifyRecordingArtist";
 
@@ -24,6 +24,8 @@ function names(credited: string, name: string) {
   const parts = credited.split(/\s*[&,+/]\s*|\s+(?:and|with|feat\.?|featuring|x|vs\.?)\s+/i);
   return sameLabel(credited, name) || parts.some(part => sameLabel(part, name));
 }
+
+const MAX_OTHERS = 5;
 
 function matches(input: PlayingTrack, name: string, title: string, album?: string, shared = false) {
   return (sameLabel(input.artist, name) || shared && names(name, input.artist)) && sameLabel(input.title, title) &&
@@ -95,15 +97,23 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
   // Any other Apple Music song: the artist credited on the same recording on Spotify.
   const found = apple && !reviewedCredit && isrc ? await spotifyRecordingArtist(isrc, signal) : undefined;
   if (signal.aborted) return;
+  const song = apple ? found?.track : id;
   const credit = apple
     ? reviewedCredit ?? (found && spotifyId.test(found.id) ? { provider: "spotify" as const, id: found.id, name: found.name } : undefined)
     : { provider: "spotify" as const, id: item.id, name: item.name };
   if (!credit || !(sameLabel(credit.name, item.name) || found && names(item.name, credit.name))) return;
+  // Everyone else on the song, in credit order: their stories join the first artist's.
+  const others = (apple
+    // Apple names its shared credit in the artist line or the title ("feat. X").
+    ? (found?.others ?? []).filter(other => names(item.name, other.name) || mentions(item.title, other.name))
+    : credited.filter(artist => artist.id !== credit.id)
+  ).slice(0, MAX_OTHERS).map(other => ({ provider: "spotify" as const, id: other.id, name: other.name }));
+  const shared = { ...(others.length ? { others } : {}), ...(song && others.length ? { song } : {}) };
   // Apple adds these to the album name. Music Nerd's album titles have neither.
-  if (found) return { credit, track: item.title, album: item.album.replace(/ - (Single|EP)$/, "") };
+  if (found) return { credit, track: item.title, album: item.album.replace(/ - (Single|EP)$/, ""), ...shared };
   // App Remote gives one primary artist, not the full credits. For a song
   // outside the reviewed examples, use only that artist's public feed. No
   // track query also keeps this read out of automatic research.
   if (!apple && input.spotifyCredit?.primaryOnly) return { credit };
-  return { credit, track: item.title, album: item.album };
+  return { credit, track: item.title, album: item.album, ...shared };
 }

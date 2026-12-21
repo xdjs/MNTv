@@ -77,10 +77,20 @@ export async function coverage(
   const input = await request.json().catch(() => null);
   const id = input?.artistId;
   const environment = input?.environment ?? "staging";
+  // `link` with a `song` (a Spotify track ID) only links the stories that
+  // song's artists share. The API reads the credit from Spotify itself: no
+  // caller says who is on a song. It never reads the feed or asks for research.
+  const linking = input?.link === true;
+  const song = input?.song;
   if (
     typeof id !== "string" || !uuid.test(id) ||
     !Object.hasOwn(origins, environment) ||
-    Object.keys(input).some((k) => k !== "artistId" && k !== "environment")
+    (linking
+      ? typeof song !== "string" || !/^[A-Za-z0-9]{22}$/.test(song)
+      : song !== undefined || input?.link !== undefined) ||
+    Object.keys(input).some((k) =>
+      k !== "artistId" && k !== "environment" && k !== "song" && k !== "link"
+    )
   ) return reply(400);
   // Research is on for every artist. Each API can be switched off, or held
   // to a list of artists. The caller picks an API by name, never by address.
@@ -105,6 +115,18 @@ export async function coverage(
       signal: AbortSignal.timeout(3000),
     });
     if (!user.ok || !(await user.json()).id) return reply(401);
+
+    if (linking) {
+      const linked = await send(path + "/credits", {
+        method: "POST",
+        headers: { "x-api-key": key, "content-type": "application/json" },
+        body: JSON.stringify({ song }),
+        redirect: "error",
+        credentials: "omit",
+        signal: AbortSignal.timeout(7000),
+      });
+      return linked.ok ? reply(200, "linked") : reply(503);
+    }
 
     // Do not rely on a client saying the feed is empty. A second player
     // may have already started the job or a story may have landed.

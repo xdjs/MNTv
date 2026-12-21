@@ -295,3 +295,82 @@ Deno.test("acknowledges before worker completion and cannot loop if both phases 
   await Promise.all(work);
   if (Number(calls) !== 5) throw Error("Worker exceeded phase limit");
 });
+
+Deno.test("link mode names a song to the API with the app key, and never reads the feed or asks for research", async () => {
+  const song = "4iV5W9uYEdYUVa79Axb7Rh";
+  const { requests, data, status, tasks } = await run([
+    Response.json(session),
+    Response.json({ status: "ok", linked: 1 }),
+  ], { artistId, song, link: true });
+  const [, link] = requests;
+  if (
+    status !== 200 || data.outcome !== "linked" || tasks !== 0 ||
+    requests.length !== 2 || link.url !== path + "/credits" ||
+    link.method !== "POST" || link.headers.get("x-api-key") !== "test-key" ||
+    link.headers.has("authorization") || link.redirect !== "error" ||
+    await link.text() !== JSON.stringify({ song })
+  ) throw Error("Unexpected link request");
+
+  const failed = await run([
+    Response.json(session),
+    new Response(null, { status: 500 }),
+  ], { artistId, song, link: true });
+  if (failed.status !== 503 || failed.requests.length !== 2) {
+    throw Error("A failed link was hidden or retried");
+  }
+
+  // A song only ever goes with link mode, and nobody names the other artists.
+  for (
+    const body of [
+      { artistId, song },
+      { artistId, link: true },
+      { artistId, link: true, song: "not a track" },
+      { artistId, link: "yes", song },
+      { artistId, link: false, song },
+      { artistId, link: true, song, with: [artistId] },
+    ]
+  ) {
+    const refused = await run([Response.json(session)], body);
+    if (refused.status !== 400 || refused.requests.length) {
+      throw Error("Accepted an unsafe body");
+    }
+  }
+});
+
+Deno.test("a story linked from another artist never counts as this artist's coverage", async () => {
+  const linkedOnly = {
+    ...empty,
+    stories: {
+      track: [],
+      album: [],
+      artist: [{
+        kind: "artist",
+        linked: true,
+        id: jobId,
+        headline: "Kygo wrote it with Ava Max",
+        text: "In a day.",
+        source: { url: "https://example.org/a", title: "Interview" },
+      }],
+    },
+  };
+  const { data } = await run([
+    Response.json(session),
+    Response.json(linkedOnly),
+    Response.json({ status: "ok", jobId, alreadyRunning: true }, {
+      status: 202,
+    }),
+  ]);
+  if (data.outcome !== "busy") throw Error("A linked story hid the gap");
+  // Their own artist story still covers them, and a malformed linked row fails closed.
+  const own = structuredClone(linkedOnly);
+  delete (own.stories.artist[0] as { linked?: boolean }).linked;
+  const covered = await run([Response.json(session), Response.json(own)]);
+  const bad = structuredClone(linkedOnly);
+  (bad.stories.artist[0] as { source?: unknown }).source = {
+    url: "javascript:alert(1)",
+  };
+  const closed = await run([Response.json(session), Response.json(bad)]);
+  if (covered.data.outcome !== "covered" || closed.data.outcome !== "covered") {
+    throw Error("Coverage rule changed");
+  }
+});
