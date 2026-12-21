@@ -56,7 +56,11 @@ const card = z.object({
 
 /** `song`: the story names the song being played. On a song with several artists: `about` is
  *  whose story it is, `together` one about them both. */
-export type PublishedStory = z.output<typeof card> & { about?: string; together?: boolean; song?: boolean };
+export type PublishedStory = z.output<typeof card> & {
+  about?: string; together?: boolean; song?: boolean;
+  /** Researched for the song, and about its album: labelled as the album's. */
+  ofAlbum?: boolean;
+};
 export type StoryFeed = {
   stories: PublishedStory[];
   generating: boolean;
@@ -124,15 +128,27 @@ export function namesSong(text: string, title: string, artists: string[] = []) {
   return /\s/.test(wanted) && /\p{Lu}/u.test(wanted) && mentions(body, wanted, true);
 }
 
-/** A story researched for the song, or an artist's story that names it, is about the song. */
+/** A text as it would be said aloud: case, punctuation and "&" for "and" make no difference. */
+const said = (text: string) => " " + text.normalize("NFKC").toLowerCase().replace(/&|\+/g, " and ")
+  .replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
+
+/**
+ * A story researched for the song, or an artist's story that names it, is about the song.
+ * One researched for the song that never names it is about what surrounds the song, most
+ * often its album (Pete, 2026-12-21): it keeps its place with the song's stories and says so.
+ */
 function aboutSong(story: PublishedStory, title: string, artists: string[]): PublishedStory {
-  const named = story.kind === "artist" && namesSong(story.headline + "\n" + story.text, title, artists);
-  return story.kind === "track" || named ? { ...story, song: true } : story;
+  const text = story.headline + "\n" + story.text;
+  if (story.kind === "track") {
+    return !title || said(text).includes(said(title)) ? { ...story, song: true } : { ...story, song: true, ofAlbum: true };
+  }
+  return story.kind === "artist" && namesSong(text, title, artists) ? { ...story, song: true } : story;
 }
 
-/** Stories about the song first, in their own order; the rest keep theirs. */
+/** Stories about the song first, then those about its album, in their own order; the rest keep theirs. */
 function songFirst(stories: PublishedStory[]) {
-  return [...stories.filter(story => story.song), ...stories.filter(story => !story.song)];
+  return [...stories.filter(story => story.song && !story.ofAlbum), ...stories.filter(story => story.ofAlbum),
+    ...stories.filter(story => !story.song)];
 }
 
 export function sameLabel(a: string, b: string) {
