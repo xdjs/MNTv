@@ -87,7 +87,13 @@ export async function coverage(
   // 2026-12-21). The API checks the title against Spotify's record of that
   // track and that the artist is on it, so no made-up title is researched.
   const track = input?.track;
-  const validSong = typeof song === "string" && /^[A-Za-z0-9]{22}$/.test(song);
+  // A song is named by its Spotify track ID or, for a listener on another
+  // service, by its recording's ISRC: the API follows either to the credit.
+  const byIsrc = typeof song === "string" &&
+    /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(song);
+  const validSong = byIsrc ||
+    typeof song === "string" && /^[A-Za-z0-9]{22}$/.test(song);
+  const named = byIsrc ? { isrc: song } : { song };
   if (
     typeof id !== "string" || !uuid.test(id) ||
     !Object.hasOwn(origins, environment) ||
@@ -129,7 +135,7 @@ export async function coverage(
       const linked = await send(path + "/credits", {
         method: "POST",
         headers: { "x-api-key": key, "content-type": "application/json" },
-        body: JSON.stringify({ song }),
+        body: JSON.stringify(named),
         redirect: "error",
         credentials: "omit",
         signal: AbortSignal.timeout(7000),
@@ -182,7 +188,7 @@ export async function coverage(
         ? { "x-api-key": key, "content-type": "application/json" }
         : { "x-api-key": key },
       ...(noSong
-        ? { body: JSON.stringify({ track, about: "song", song }) }
+        ? { body: JSON.stringify({ track, about: "song", ...named }) }
         : {}),
       redirect: "error",
       credentials: "omit",
