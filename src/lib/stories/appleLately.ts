@@ -23,6 +23,7 @@ type Resource = {
   views?: Record<string, { data?: Resource[] } | undefined>;
 };
 
+const same = (a: string, b: string) => a.normalize("NFC").trim().toLowerCase() === b.normalize("NFC").trim().toLowerCase();
 const art = (r: Resource | undefined, size: number) =>
   r?.attributes?.artwork?.url?.replace("{w}", String(size)).replace("{h}", String(size)).replace("{f}", "jpg");
 
@@ -101,11 +102,26 @@ export async function appleLately(songs: HomeSong[], signal: AbortSignal,
       const latest = [...(artist.views?.["latest-release"]?.data ?? [])]
         .sort((a, b) => (b.attributes?.releaseDate ?? "").localeCompare(a.attributes?.releaseDate ?? ""))[0];
       const release = latest && appleRelease(name, latest);
-      const top = artist.views?.["top-songs"]?.data?.find(r => r.id && r.attributes?.name);
-      const song: HomeSong | undefined = top && {
-        title: top.attributes!.name!, subtitle: top.attributes!.artistName ?? name,
-        uri: "apple:song:" + top.id, image: art(top, 300),
-      };
+      // Their own songs first: a collab's stories belong to whoever it is credited to first.
+      const tops = (artist.views?.["top-songs"]?.data ?? []).filter(r => r.id && r.attributes?.name)
+        .map((r): HomeSong => ({
+          title: r.attributes!.name!, subtitle: r.attributes!.artistName ?? name,
+          uri: "apple:song:" + r.id, image: art(r, 300),
+        }));
+      const ordered = [...tops.filter(t => same(t.subtitle, name)), ...tops.filter(t => !same(t.subtitle, name))];
+      let song = ordered[0];
+      let request: Awaited<ReturnType<typeof playbackRequest>>;
+      for (const candidate of ordered.slice(0, 3)) {
+        const found = await playbackRequest({ uri: candidate.uri, artist: candidate.subtitle, title: candidate.title },
+          signal, async () => null).catch(() => undefined);
+        if (signal.aborted) return;
+        // Never another artist's feed under this artist's name.
+        if (found && same(found.credit.name, name)) {
+          request = found;
+          song = candidate;
+          break;
+        }
+      }
       let stories: PublishedStory[] = [];
       const play = song ?? release?.song;
       const show = () => {
@@ -113,15 +129,13 @@ export async function appleLately(songs: HomeSong[], signal: AbortSignal,
           found[index] = { name, image: art(artist, 200) ?? play.image, song: play, release, stories };
         }
       };
-      if (song) {
-        const request = await playbackRequest({ uri: song.uri, artist: song.subtitle, title: song.title },
-          signal, async () => null).catch(() => undefined);
+      if (song && request) {
         // The artist's feed, never a track: a track read could report a gap to research.
-        if (request && !signal.aborted) {
+        if (!signal.aborted) {
           stories = shown((await readStories({ credit: request.credit }, signal).catch(() => undefined))?.stories ?? []);
         }
         // No stories yet: ask as a first play of this song would, or join a job already writing them.
-        if (research && request && !stories.length && !signal.aborted) {
+        if (research && !stories.length && !signal.aborted) {
           const feed = await readStories({ credit: request.credit, track: song.title }, signal).catch(() => undefined);
           const gap = feed?.gap;
           const mayAsk = !!gap && !feed.generating && !asked.has(gap.artistId) && asked.size < RESEARCH_PER_LAUNCH;

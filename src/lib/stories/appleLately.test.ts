@@ -99,6 +99,30 @@ it("researches first stories for at most three artists a launch, and shows them 
   expect(m.follow.mock.calls.map(call => [call[0].gap.artistId, call[4]])).toEqual([["Artist 5", undefined]]);
 });
 
+it("never shows or researches another artist's stories when the top song is someone else's collab", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/albums?")
+    ? Response.json({ data: [{ id: "11", relationships: { artists: { data: [{ id: "1" }] } } }] })
+    : Response.json({ data: [{ id: "1", attributes: { name: "Marshmello" }, views: {
+      "latest-release": { data: [album({ name: "Solo", artistName: "Marshmello" })] },
+      "top-songs": { data: [
+        { id: "71", attributes: { name: "Harley Quinn", artistName: "Fuerza Regida & Marshmello" } },
+        { id: "72", attributes: { name: "Alone", artistName: "Marshmello" } },
+      ] },
+    } }] })));
+  m.request.mockImplementation(async (track: { uri: string }) => ({ credit: {
+    provider: "spotify", id: "x", name: track.uri.endsWith(":71") ? "Fuerza Regida" : "Marshmello" } }));
+  m.read.mockImplementation(async ({ credit }: { credit: { name: string } }) =>
+    ({ stories: [{ id: credit.name, imageUrl: "https://img.example/a.jpg" }] }));
+  const [artist] = await appleLately([{ title: "Joytime", subtitle: "Marshmello", uri: "apple:album:11" }], signal, undefined, true);
+  expect(artist.stories.map(story => story.id)).toEqual(["Marshmello"]);
+  expect(artist.song.title).toBe("Alone");
+  // Only a collab credited to someone else: the release card stays, with no stories and no research.
+  m.request.mockImplementation(async () => ({ credit: { provider: "spotify", id: "x", name: "Fuerza Regida" } }));
+  const [only] = await appleLately([{ title: "Joytime", subtitle: "Marshmello", uri: "apple:album:11" }], signal, undefined, true);
+  expect(only.stories).toEqual([]);
+  expect(m.follow).not.toHaveBeenCalled();
+});
+
 it("leaves out an artist with neither a recent release nor a saved story", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/albums?")
     ? Response.json({ data: [{ id: "11", relationships: { artists: { data: [{ id: "1" }] } } }] })
