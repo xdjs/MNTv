@@ -364,7 +364,7 @@ function RealArtistProfileInner({ service, artist, trackTiles, tracksLabel, trac
   );
 
   // The artist's Music Nerd links; empty unless the Stories reader is on.
-  const artistLinks = useArtistLinks(artist.name, artist.id, service);
+  const artistLinks = useArtistLinks(artist.name, artist.id, service, trackTiles);
 
   // Discography is its own section (search, groups); the arrow-key rows
   // below cover the remaining horizontal rail.
