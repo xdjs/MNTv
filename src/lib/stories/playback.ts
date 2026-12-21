@@ -112,7 +112,8 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
   } : undefined);
   // What names the song to Music Nerd: its Spotify track, or for Apple Music the
   // recording's own code, which needs no Spotify at all.
-  const song = apple ? (found ? isrc : undefined) : id;
+  // A reviewed binding names the song the same way: its artist is known without any lookup.
+  const song = apple ? isrc : id;
   const credit = apple
     ? reviewedCredit ?? (found ? { provider: found.provider, id: found.id, name: found.name } : undefined)
     : { provider: "spotify" as const, id: item.id, name: item.name };

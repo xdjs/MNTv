@@ -33,8 +33,10 @@ const resolve = (record: typeof song) => {
 it("binds the reviewed Apple recording to its verified artist without trusting similar names", async () => {
   expect(await resolve(song)).toEqual({
     credit: { name: "LATASHÁ", provider: "spotify", id: "2lW1SPnxy7JqGV84TcSINi" },
-    track: "Gogo Wyne", album: "Gogo Wyne - Single",
+    // The recording's code goes along, so the song can be checked and researched.
+    track: "Gogo Wyne", album: "Gogo Wyne - Single", song: "USA2P2020314",
   });
+  expect(known).not.toHaveBeenCalled();
   expect(await resolve({ ...song, id: "1753189853" })).toBeUndefined();
   expect(await resolve({ ...song, attributes: { ...song.attributes, isrc: "OTHER" } })).toBeUndefined();
   expect(await resolve({ ...song, attributes: { ...song.attributes, artistName: "LATASHA" } })).toBeUndefined();
