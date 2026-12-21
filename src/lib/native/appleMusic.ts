@@ -2,6 +2,7 @@
 // Native code: native/capacitor-spotify-remote/ios/Sources/SpotifyRemotePlugin/AppleMusicPlugin.swift
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import type { RemoteContentSection } from "./spotifyRemote";
+import type { AppleFollow } from "./applePlayFollow";
 
 export type AppleMusicAuthStatus = "authorized" | "denied" | "restricted" | "notDetermined" | "unknown";
 
@@ -31,7 +32,8 @@ export interface ApplePlayerState {
 interface AppleMusicPlugin {
   getStatus(): Promise<AppleMusicStatus>;
   authorize(): Promise<AppleMusicStatus>;
-  play(o: { uri: string }): Promise<void>;
+  /** `then`: what follows a song picked on its own (see applePlayFollow). */
+  play(o: { uri: string; then?: AppleFollow }): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
   skipNext(): Promise<void>;

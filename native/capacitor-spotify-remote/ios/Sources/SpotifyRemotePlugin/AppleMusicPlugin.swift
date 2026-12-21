@@ -115,6 +115,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
         let parts = uri.split(separator: ":").map(String.init)
         guard parts.count == 3, parts[0] == "apple" else { call.reject("not an Apple Music uri"); return }
         let (kind, id) = (parts[1], parts[2])
+        let then = call.getString("then") ?? "similar"
 
         if kind == "song" {
             DispatchQueue.main.async {
@@ -128,7 +129,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
                         guard let error else {
                             self.player.play()
                             call.resolve()
-                            self.continueAfter(id, request)
+                            self.continueAfter(id, request, then)
                             return
                         }
                         // The player often reports a loading error for a song that then
@@ -137,7 +138,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                             if request != self.playRequest || self.player.nowPlayingItem?.playbackStoreID == id {
                                 call.resolve()
-                                if request == self.playRequest { self.continueAfter(id, request) }
+                                if request == self.playRequest { self.continueAfter(id, request, then) }
                             } else {
                                 call.reject("Apple Music couldn't play this song: \(error.localizedDescription)")
                             }
@@ -175,28 +176,34 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// A song picked on its own is followed by music like it, the way Apple Music's
-    /// autoplay does: its station, or failing that more by the same artist.
-    private func continueAfter(_ id: String, _ request: Int) {
+    /// A song picked on its own is followed by more music, the way Apple Music's autoplay
+    /// does. `then` says what: "artist" (picked on an artist's page) more by that artist,
+    /// "album" the rest of its album, otherwise its station, or more by the artist without one.
+    private func continueAfter(_ id: String, _ request: Int, _ then: String) {
         Task {
             do {
                 var songRequest = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
-                songRequest.properties = [.station, .artists]
+                songRequest.properties = [.station, .artists, .albums]
                 guard let song = try await songRequest.response().items.first else { return }
-                let stillThis = await MainActor.run { request == self.playRequest }
-                guard stillThis else { return }
-                if let station = song.station {
+                guard await MainActor.run(body: { request == self.playRequest }) else { return }
+                var more: [String] = []
+                if then == "album", let album = try await song.albums?.first?.with([.tracks]) {
+                    let ids = (album.tracks ?? []).map { $0.id.rawValue }
+                    if let at = ids.firstIndex(of: id) { more = Array(ids[(at + 1)...]) }
+                } else if then != "artist", let station = song.station {
                     do {
                         try await SystemMusicPlayer.shared.queue.insert(station, position: .tail)
                         return
                     } catch {}
                 }
-                guard let artist = try await song.artists?.first?.with([.topSongs]) else { return }
-                let more = (artist.topSongs ?? []).map { $0.id.rawValue }.filter { $0 != id }.prefix(25)
+                if more.isEmpty, then != "album", let artist = try await song.artists?.first?.with([.topSongs]) {
+                    more = Array((artist.topSongs ?? []).map { $0.id.rawValue }.filter { $0 != id }.prefix(25))
+                }
                 guard !more.isEmpty else { return }
+                let ids = more
                 await MainActor.run {
                     guard request == self.playRequest else { return }
-                    self.player.append(MPMusicPlayerStoreQueueDescriptor(storeIDs: Array(more)))
+                    self.player.append(MPMusicPlayerStoreQueueDescriptor(storeIDs: ids))
                 }
             } catch {}
         }
