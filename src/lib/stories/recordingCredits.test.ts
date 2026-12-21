@@ -107,3 +107,24 @@ it("matches a shared Apple song opened from one of its artists' pages", async ()
   expect(await read("Pete")).toBeUndefined();
   expect(await read("Pete Rango", "1500000009")).toBeUndefined();
 });
+
+it("carries the other artists Spotify credits on an Apple Music song, only those Apple also names", async () => {
+  const shared = {
+    id: "1700000002", type: "songs",
+    attributes: { name: "Before You Know It (feat. Guest)", artistName: "Kygo & Ava Max", albumName: "Single - Single", isrc: "QZES72300002" },
+    relationships: { artists: { data: [{ id: "1500000003", type: "artists" }, { id: "1500000004", type: "artists" }] } },
+  };
+  const kygo = { id: "5a2EaR3hamoenG9rDuVn8j", name: "Kygo" };
+  const ava = { id: "a".repeat(22), name: "Ava Max" }, guest = { id: "g".repeat(22), name: "Guest" };
+  const stranger = { id: "s".repeat(22), name: "Someone Unnamed" };
+  lookup.mockResolvedValue({ ...kygo, track: "t".repeat(22), others: [ava, guest, stranger] });
+  expect(await resolve(shared)).toEqual({
+    credit: { provider: "spotify", ...kygo }, track: shared.attributes.name, album: "Single",
+    others: [{ provider: "spotify", ...ava }, { provider: "spotify", ...guest }], song: "t".repeat(22),
+  });
+  // One artist: nothing to share, and no song is sent.
+  lookup.mockResolvedValue({ ...kygo, track: "t".repeat(22) });
+  const solo = await resolve({ ...shared, attributes: { ...shared.attributes, artistName: "Kygo" } });
+  expect(solo).not.toHaveProperty("others");
+  expect(solo).not.toHaveProperty("song");
+});

@@ -14,10 +14,13 @@ export async function followEmptyFeed(
   // A recommendation may be visible while editorial coverage is still missing.
   if (!gap || signal.aborted) return;
   try {
-    if (!initial.generating) {
+    // On a song with several artists, their stories stay up while this artist is researched.
+    const kept = initial.shared ? { stories: initial.stories, shared: initial.shared } : { stories: [] };
+    // The artist's own job: on a shared song the feed's flag also covers the other artists'.
+    if (!(gap.generating ?? initial.generating)) {
       if (!submit || attempted.has(gap.artistId)) return;
       attempted.add(gap.artistId);
-      apply({ stories: [], generating: false, research: "starting" });
+      apply({ ...kept, generating: false, research: "starting" });
       // A lost response may still have queued work. Recheck with GET, never a second POST.
       const outcome = await withStoryDeadline(signal, child => submit(gap.artistId, child)).catch(() => null);
       if (signal.aborted) return;
@@ -34,7 +37,7 @@ export async function followEmptyFeed(
           return;
         }
       }
-      apply({ stories: [], generating: true });
+      apply({ ...kept, generating: true });
     }
     attempted.add(gap.artistId);
     // A story is shown as soon as it is saved, while the job writes the rest.

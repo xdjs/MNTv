@@ -66,7 +66,11 @@ it("gives a Spotify song with several artists to the first one, from any of thei
   const track = { type: "track", id, name: input.title, album: { name: input.album }, artists: [first, guest] };
   vi.stubGlobal("fetch", vi.fn(async () => Response.json(track)));
   const read = (change: object) => playbackRequest({ ...input, ...change }, signal, async () => "test");
-  const expected = { credit: { provider: "spotify", ...first }, track: "Song", album: "Album" };
+  // The others on the song ride along, with the song itself, so their stories can join.
+  const expected = {
+    credit: { provider: "spotify", ...first }, track: "Song", album: "Album",
+    others: [{ provider: "spotify", ...guest }], song: id,
+  };
   expect(await read({})).toEqual(expected);
   expect(await read({ artistId: first.id })).toEqual(expected);
   expect(await read({ artist: guest.name, artistId: guest.id })).toEqual(expected);

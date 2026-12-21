@@ -8,7 +8,7 @@ const response = z.object({
 export type Outcome = z.infer<typeof response>["outcome"];
 
 /** The TV session goes only to the TV relay. The Music Nerd keys stay server-side. */
-export async function requestArtistCoverage(artistId: string, signal: AbortSignal): Promise<Outcome> {
+export async function requestArtistCoverage(artistId: string, signal: AbortSignal, song?: string): Promise<Outcome> {
   // An artist ID belongs to one API. A switch mid-request abandons it.
   const { environment } = storiesApi();
   const switched = () => storiesApi().environment !== environment;
@@ -16,7 +16,10 @@ export async function requestArtistCoverage(artistId: string, signal: AbortSigna
   // Both clients establish their TV session during onboarding.
   const { data: { session } } = await supabase.auth.getSession();
   if (switched() || !session?.user?.id || signal.aborted) return "disabled";
-  const result = await supabase.functions.invoke("artist-coverage", { body: { artistId, environment }, signal });
+  // `song` is the Spotify track being played, when it has several artists: the API reads its
+  // credit itself, so a story that names another of them is linked to both.
+  const body = { artistId, environment, ...(song && /^[A-Za-z0-9]{22}$/.test(song) ? { song } : {}) };
+  const result = await supabase.functions.invoke("artist-coverage", { body, signal });
   if (result.error) throw result.error;
   return response.parse(result.data).outcome;
 }

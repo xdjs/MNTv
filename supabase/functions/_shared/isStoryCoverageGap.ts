@@ -1,5 +1,7 @@
 /** Only known, non-editorial cards can accompany a paid first-play request.
- * An unfamiliar row or a malformed recommendation must fail closed. */
+ * An unfamiliar row or a malformed recommendation must fail closed.
+ * A story linked from another artist (`linked: true`) is that artist's
+ * research: it never counts as coverage of this one. */
 export function isStoryCoverageGap(groups: {
   track: unknown[];
   album: unknown[];
@@ -12,10 +14,9 @@ export function isStoryCoverageGap(groups: {
   }
   return groups.artist.every((row) => {
     if (support(row)) return true;
-    if (
-      !row || typeof row !== "object" || !("kind" in row) ||
-      row.kind !== "discovery"
-    ) return false;
+    if (!row || typeof row !== "object" || !("kind" in row)) return false;
+    const linked = "linked" in row && row.linked === true && row.kind === "artist";
+    if (row.kind !== "discovery" && !linked) return false;
     const { id, headline, text, source } = row as Record<string, unknown>;
     if (
       typeof id !== "string" ||

@@ -77,10 +77,17 @@ export async function coverage(
   const input = await request.json().catch(() => null);
   const id = input?.artistId;
   const environment = input?.environment ?? "staging";
+  // The Spotify track being played, when it has several artists. The API
+  // reads its credit from Spotify itself: no caller says who is on a song.
+  const song = input?.song;
   if (
     typeof id !== "string" || !uuid.test(id) ||
     !Object.hasOwn(origins, environment) ||
-    Object.keys(input).some((k) => k !== "artistId" && k !== "environment")
+    (song !== undefined &&
+      (typeof song !== "string" || !/^[A-Za-z0-9]{22}$/.test(song))) ||
+    Object.keys(input).some((k) =>
+      k !== "artistId" && k !== "environment" && k !== "song"
+    )
   ) return reply(400);
   // Research is on for every artist. Each API can be switched off, or held
   // to a list of artists. The caller picks an API by name, never by address.
@@ -123,6 +130,18 @@ export async function coverage(
     ) return reply(503);
     const { track, album, artist } = feed.stories ?? {};
     if (![track, album, artist].every(Array.isArray)) return reply(503);
+    // Link the stories this song's artists already share. It adds links
+    // only, costs no research, and its failure never blocks the request.
+    if (song) {
+      await send(path + "/credits", {
+        method: "POST",
+        headers: { "x-api-key": key, "content-type": "application/json" },
+        body: JSON.stringify({ song }),
+        redirect: "error",
+        credentials: "omit",
+        signal: AbortSignal.timeout(6000),
+      }).catch(() => undefined);
+    }
     if (!isStoryCoverageGap({ track, album, artist })) {
       return reply(200, "covered");
     }
@@ -132,7 +151,10 @@ export async function coverage(
     // carries the app key. The API deduplicates simultaneous submissions.
     const result = await send(path, {
       method: "POST",
-      headers: { "x-api-key": key },
+      headers: song
+        ? { "x-api-key": key, "content-type": "application/json" }
+        : { "x-api-key": key },
+      ...(song ? { body: JSON.stringify({ song }) } : {}),
       redirect: "error",
       credentials: "omit",
       signal: AbortSignal.timeout(5000),

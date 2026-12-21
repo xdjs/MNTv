@@ -581,7 +581,7 @@ export default function ImmersiveNuggetView({
               backdrop. */}
           <div className="absolute bottom-0 left-0 right-0 px-5 pb-5 z-10">
             <span className="text-[10px] uppercase tracking-[0.2em] text-white/60 mb-2 block" style={{ textShadow: "0 1px 4px rgba(0,0,0,0.8)" }}>
-              {STAGING_STORIES && activeNugget?.kind === "context"
+              {activeNugget?.kindLabel ? activeNugget.kindLabel : STAGING_STORIES && activeNugget?.kind === "context"
                 ? "The album" : activeNugget ? (KIND_LABELS[activeNugget.kind] || activeNugget.kind) : ""}
             </span>
             <div className="min-h-[3.5rem]">

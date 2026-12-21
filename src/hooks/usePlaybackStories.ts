@@ -3,6 +3,7 @@ import { makeTimestamp } from "./useAINuggets";
 import { playbackRequest, type PlayingTrack } from "@/lib/stories/playback";
 import { storyStatus } from "@/lib/stories/storyStatus";
 import { followEmptyFeed } from "@/lib/stories/followEmptyFeed";
+import { followSharedSong } from "@/lib/stories/followSharedSong";
 import { requestArtistCoverage } from "@/lib/stories/requestArtistCoverage";
 import { STAGING_STORIES, readStories, storySource, type StoryFeed } from "@/lib/stories/reader";
 import { watchStoryRead } from "@/lib/stories/watchStoryRead";
@@ -15,6 +16,7 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
   getSpotifyToken: () => Promise<string | null>, playing = false) {
   const environment = useStoriesEnvironment();
   const attempted = useRef({ staging: new Set<string>(), production: new Set<string>() });
+  const linked = useRef({ staging: new Set<string>(), production: new Set<string>() });
   // First-play research is on wherever this reader runs, for the API being
   // read. A build turns it off with VITE_AUTO_ARTIST_STORIES=false.
   const enabled = import.meta.env.VITE_AUTO_ARTIST_STORIES !== "false" &&
@@ -50,9 +52,14 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
         return { key, feed: value };
       });
       publish(feed);
+      // The song goes with each request, so the API can link what its artists share.
+      const song = feed?.shared?.song;
+      const ask = submit && ((id: string, child: AbortSignal) => submit(id, child, song));
+      // Before the first artist's own request is counted: a song researches three artists at most.
+      if (feed?.shared && signal) void followSharedSong(feed, signal, publish, asked, linked.current[environment], ask);
       if (feed?.gap && signal) {
-        if (submit && !feed.generating && !asked.has(feed.gap.artistId)) setStartedKey(key);
-        void followEmptyFeed(feed, signal, publish, asked, submit);
+        if (submit && !(feed.gap.generating ?? feed.generating) && !asked.has(feed.gap.artistId)) setStartedKey(key);
+        void followEmptyFeed(feed, signal, publish, asked, ask);
       }
     });
   }, [key, environment, getSpotifyToken, submit]);
@@ -68,6 +75,8 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
       return {
         id: "stories:" + story.id, sourceId: story.id, trackId,
         kind: story.kind === "album" ? "context" : story.kind,
+        // On a song with several artists, each card says whose story it is.
+        ...(story.together ? { kindLabel: "Together" } : story.about ? { kindLabel: "The artist · " + story.about } : {}),
         headline: story.headline, text: story.text, imageUrl: story.imageUrl,
         timestampSec: makeTimestamp(index, items.length, 300), durationMs: 7000,
       };

@@ -58,6 +58,8 @@ export type Nugget = {
   headline?: string;
   text: string;
   kind: "artist" | "track" | "discovery" | "context";
+  /** Replaces the kind's own label, e.g. whose story it is on a song with several artists. */
+  kindLabel?: string;
   listenFor?: boolean;
   relatedMomentSec?: number;
   sourceId: string;
