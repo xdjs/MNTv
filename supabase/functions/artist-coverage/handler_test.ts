@@ -56,6 +56,7 @@ async function run(
       );
     },
     (task) => work.push(task),
+    () => Promise.resolve("spotify-app-token"),
   );
   await Promise.all(work);
   return {
@@ -419,9 +420,10 @@ Deno.test("a story linked from another artist never counts as this artist's cove
   }
 });
 
-Deno.test("an artist with stories and none about the song gets the song researched, once", async () => {
-  const track = "Remind Me to Forget";
+Deno.test("an artist with stories and none about the song gets the song researched, once it is confirmed with Spotify", async () => {
+  const track = "Remind Me to Forget (feat. Miguel)";
   const song = "4iV5W9uYEdYUVa79Axb7Rh";
+  const kygo = "23fqKkggKUBHNkbKtXEls4";
   const own = {
     kind: "artist",
     id: jobId,
@@ -432,22 +434,63 @@ Deno.test("an artist with stories and none about the song gets the song research
     ...empty,
     stories: { track: [], album: [], artist: [own] },
   };
+  const artist = () =>
+    Response.json({ artist: { id: artistId, spotify: kygo } });
+  const record = (name = "Remind Me to Forget", by = kygo) =>
+    Response.json({ name, artists: [{ id: by }, { id: "x".repeat(22) }] });
   const queued = await run([
     Response.json(session),
     Response.json(withArtist),
+    artist(),
+    record(),
     Response.json({ status: "ok", jobId, alreadyRunning: false }, {
       status: 202,
     }),
     Response.json({ ...slice, done: true }),
   ], { artistId, track, song });
-  const [, read, post] = queued.requests;
+  const [, read, about, spotify, post] = queued.requests;
   if (
     queued.data.outcome !== "queued" || queued.tasks !== 1 ||
-    read.url !== path + "?track=Remind%20Me%20to%20Forget" ||
+    read.url !== path + "?track=" + encodeURIComponent(track) ||
+    about.url !== stage + "/api/artist/" + artistId ||
+    about.headers.has("x-api-key") ||
+    spotify.url !== "https://api.spotify.com/v1/tracks/" + song ||
+    spotify.headers.get("authorization") !== "Bearer spotify-app-token" ||
+    spotify.headers.has("x-api-key") ||
     post.url !== path || post.method !== "POST" ||
     post.headers.get("x-api-key") !== "test-key" ||
-    await post.text() !== JSON.stringify({ track, about: "song", song })
+    // Spotify's own title goes on, never the player's spelling.
+    await post.text() !==
+      JSON.stringify({ track: "Remind Me to Forget", about: "song", song })
   ) throw Error("Unexpected song request");
+
+  // Not this title, or not this artist's song: nothing is asked of the API.
+  for (
+    const wrong of [
+      record("Stranger Things"),
+      record(undefined, "y".repeat(22)),
+    ]
+  ) {
+    const refused = await run([
+      Response.json(session),
+      Response.json(withArtist),
+      artist(),
+      wrong,
+    ], { artistId, track, song });
+    if (refused.data.outcome !== "covered" || refused.requests.length !== 4) {
+      throw Error("An unconfirmed song was researched");
+    }
+  }
+  // Spotify can't be read: say so, and research nothing.
+  const down = await run([
+    Response.json(session),
+    Response.json(withArtist),
+    artist(),
+    new Response(null, { status: 429 }),
+  ], { artistId, track, song });
+  if (down.status !== 503 || down.requests.length !== 4) {
+    throw Error("Researched a song it could not confirm");
+  }
 
   // Already has a story about the song, or already researched: nothing more to do.
   const told = await run([
@@ -464,6 +507,8 @@ Deno.test("an artist with stories and none about the song gets the song research
   const researched = await run([
     Response.json(session),
     Response.json(withArtist),
+    artist(),
+    record(),
     new Response(null, { status: 409 }),
   ], { artistId, track, song });
   if (
@@ -492,6 +537,8 @@ Deno.test("an artist with stories and none about the song gets the song research
   const limited = await run([
     Response.json(session),
     Response.json(withArtist),
+    artist(),
+    record(),
     new Response(null, { status: 429 }),
   ], { artistId, track, song });
   if (busy.data.outcome !== "busy" || limited.data.outcome !== "limited") {

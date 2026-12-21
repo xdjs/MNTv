@@ -59,12 +59,62 @@ async function runStoryPhases(
   }
 }
 
+/** A title as a listener would say it: no "(feat. X)", "- Single" or "[Remastered]". */
+const said = (title: string) =>
+  title.split(/\s+[([]|\s+-\s+/)[0].normalize("NFKC").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * Confirms a song before it is researched: Spotify's own record of the track
+ * must credit the Music Nerd artist and carry the title the player gave.
+ * Research is paid, so a title alone is never passed on. Returns Spotify's
+ * title without its decorations, null when the song is not this artist's or
+ * not this title, and throws when either service can't be read.
+ */
+async function confirmSong(
+  origin: string,
+  artistId: string,
+  song: string,
+  title: string,
+  send: typeof fetch,
+  spotifyToken: () => Promise<string>,
+): Promise<string | null> {
+  const [artist, track] = await Promise.all([
+    send(origin + "/api/artist/" + artistId, {
+      method: "GET",
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+    }),
+    spotifyToken().then((token) =>
+      send("https://api.spotify.com/v1/tracks/" + song, {
+        headers: { Authorization: "Bearer " + token },
+        redirect: "error",
+        signal: AbortSignal.timeout(3000),
+      })
+    ),
+  ]);
+  if (track.status === 404) return null;
+  if (!artist.ok || !track.ok) throw new Error("Song check unavailable");
+  const spotify = (await artist.json())?.artist?.spotify;
+  const record = await track.json();
+  const credited = Array.isArray(record?.artists) &&
+    record.artists.some((a: { id?: unknown }) => a?.id === spotify);
+  if (
+    typeof spotify !== "string" || !spotify ||
+    typeof record?.name !== "string" || !credited ||
+    !said(title) || said(record.name) !== said(title)
+  ) return null;
+  return record.name.split(/\s+[([]|\s+-\s+/)[0].trim();
+}
+
 /** Authenticate at TV and call the existing artist-only Generate action on the chosen API. */
 export async function coverage(
   request: Request,
   env: (k: string) => string | undefined,
   send: typeof fetch,
   waitUntil: (work: Promise<void>) => void,
+  spotifyToken?: () => Promise<string>,
 ) {
   const reply = (status: number, outcome = "unavailable") =>
     Response.json({ outcome }, { status, headers });
@@ -172,6 +222,21 @@ export async function coverage(
       );
     if (!noArtist && !noSong) return reply(200, "covered");
     if (feed.generating) return reply(200, "busy");
+    // The song is confirmed here, with this function's own Spotify
+    // application, before anything is asked of the API on its behalf.
+    let songTitle: string | null = null;
+    if (noSong) {
+      if (!spotifyToken) return reply(503);
+      songTitle = await confirmSong(
+        origin,
+        id,
+        song as string,
+        track as string,
+        send,
+        spotifyToken,
+      );
+      if (!songTitle) return reply(200, "covered");
+    }
 
     // A POST with no target asks for artist stories; one that names the
     // song asks for stories about it. Only this request carries the app
@@ -182,7 +247,7 @@ export async function coverage(
         ? { "x-api-key": key, "content-type": "application/json" }
         : { "x-api-key": key },
       ...(noSong
-        ? { body: JSON.stringify({ track, about: "song", song }) }
+        ? { body: JSON.stringify({ track: songTitle, about: "song", song }) }
         : {}),
       redirect: "error",
       credentials: "omit",
