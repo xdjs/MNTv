@@ -8,7 +8,7 @@ A music discovery app that surfaces AI-generated insights ("nuggets") while you 
 - **AI Nuggets** — Real-time AI-generated facts and insights powered by Gemini, enriched with Exa web research
 - **Companion Page** — QR code on screen opens a mobile companion with categorized deep-dive content
 - **Personalized Browse** — Home page rows built from your Spotify listening history
-- **Tiered Experience** — Casual, Curious, and Nerd tiers adjust the depth of insights
+- **One Depth for Everyone** — Every listener gets six stories per song
 - **Artist Profiles** — Explore artist pages with top tracks and related artists
 
 ## Tech Stack

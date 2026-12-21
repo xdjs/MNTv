@@ -12,6 +12,7 @@ import LatestFactsSection from "@/components/LatestFactsSection";
 import { useArtistImage } from "@/hooks/useArtistImage";
 import { useArtistLatestFacts } from "@/hooks/useArtistLatestFacts";
 import { useUserProfile } from "@/hooks/useMusicNerdState";
+import { STORY_DEPTH } from "@/lib/storyDepth";
 import {
   isSpotifyPrefix,
   isApplePrefix,
@@ -349,12 +350,9 @@ function RealArtistProfileInner({ service, artist, trackTiles, tracksLabel, trac
   // Pull Latest Facts for this artist — shares the nugget_cache row
   // that Browse's ArtistUpdatesSection already warmed, so a user
   // arriving here via the Browse tap-through sees the facts instantly.
-  // Tier selects the phrasing of generated facts and caches per-tier.
-  const { profile: userProfile } = useUserProfile();
-  const latestTier = (userProfile?.calculatedTier as "casual" | "curious" | "nerd") || "casual";
   const { updates: latestUpdates, loading: latestLoading } = useArtistLatestFacts(
     artist.name,
-    latestTier,
+    STORY_DEPTH,
     artist.id,
     service,
   );

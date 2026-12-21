@@ -53,8 +53,9 @@ describe("useUserProfile cross-instance sync", () => {
     // Both instances should now report the new profile
     expect(a.current.profile?.streamingService).toBe("Apple Music");
     expect(b.current.profile?.streamingService).toBe("Apple Music");
-    expect(a.current.profile?.calculatedTier).toBe("nerd");
-    expect(b.current.profile?.calculatedTier).toBe("nerd");
+    // Tiers are gone: a profile saved with an old tier reads back as the one depth.
+    expect(a.current.profile?.calculatedTier).toBe("curious");
+    expect(b.current.profile?.calculatedTier).toBe("curious");
   });
 
   it("syncs clearProfile across two hook instances", async () => {

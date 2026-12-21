@@ -5,6 +5,7 @@ import { useChosenService } from "@/lib/native/service";
 import type { UserProfile } from "@/mock/types";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
+import { STORY_DEPTH } from "@/lib/storyDepth";
 
 const PROFILE_KEY = "musicnerd_profile";
 const PROFILE_UPDATED_EVENT = "musicnerd-profile-updated";
@@ -76,6 +77,8 @@ function parseStoredProfile(raw: string | null): UserProfile | null {
       artistImages: rest.artistImages ?? spotifyArtistImages,
       artistIds: rest.artistIds ?? spotifyArtistIds,
       trackImages: rest.trackImages ?? spotifyTrackImages,
+      // Tiers are gone: a stored casual/nerd choice reads back as the one depth.
+      calculatedTier: STORY_DEPTH,
     };
   } catch {
     return null;
@@ -107,7 +110,7 @@ async function loadProfileFromDB(userId: string): Promise<UserProfile | null> {
     trackImages: taste?.trackImages ?? undefined,
     likedTracks: taste?.likedTracks ?? undefined,
     tasteRefreshedAt: taste?.refreshedAt ?? undefined,
-    calculatedTier: (data.tier as UserProfile["calculatedTier"]) || "casual",
+    calculatedTier: STORY_DEPTH,
   };
 }
 
@@ -152,7 +155,7 @@ async function saveProfileToDB(p: UserProfile, userId: string): Promise<void> {
   await supabase.from("profiles").upsert(
     {
       user_id: userId,
-      tier: p.calculatedTier,
+      tier: STORY_DEPTH,
       streaming_service: p.streamingService,
       last_fm_username: p.lastFmUsername || null,
       music_taste: serviceKey && tasteData ? { [serviceKey]: tasteData } : null,
@@ -169,10 +172,9 @@ export function useUserProfile() {
   // device choice without loading or rewriting a legacy web taste profile.
   const nativeStories = STAGING_STORIES && isNativeApp();
   const service = useChosenService(nativeStories);
-  // The legacy type requires a tier. Keep the default pink accent when
-  // returning from Listen without presenting a tier choice or changing depth.
+  // The legacy type requires the depth field.
   const deviceProfile = useMemo<UserProfile | null>(() => service
-    ? { streamingService: service, calculatedTier: "nerd" }
+    ? { streamingService: service, calculatedTier: STORY_DEPTH }
     : null, [service]);
 
   const [profile, setProfileState] = useState<UserProfile | null>(() =>
@@ -231,10 +233,9 @@ export function useUserProfile() {
       // had Spotify data in the same profile row).
       if (local?.topArtists?.length && local.artistImages
           && Object.keys(local.artistImages).length > 0) {
-        // Only pull non-taste fields from DB (tier, lastFm) if local is missing them
+        // Only pull non-taste fields from DB (lastFm) if local is missing them
         const merged: UserProfile = {
           ...local,
-          calculatedTier: local.calculatedTier || dbProfile.calculatedTier,
           lastFmUsername: local.lastFmUsername || dbProfile.lastFmUsername,
           streamingService: resolveStreamingService(
             local.streamingService,
@@ -272,7 +273,7 @@ export function useUserProfile() {
     // Persist what was passed — DON'T auto-stamp tasteRefreshedAt
     // here. Earlier this hook stamped on any save with `topArtists`,
     // which falsely-reset the 24h TTL on saves that didn't actually
-    // re-fetch from Spotify (e.g. a future tier-change save that
+    // re-fetch from Spotify (e.g. a future settings save that
     // rebuilds the profile object without carrying the existing
     // timestamp). `applyTastePatch` is now the only path that
     // stamps tasteRefreshedAt — it's called only when fresh Spotify
@@ -299,7 +300,7 @@ export function getStoredProfile(): UserProfile | null {
  * localStorage + DB, and notify all `useUserProfile` instances.
  *
  * Used by `useBackgroundTasteRefresh` so the refresh path doesn't have
- * to construct a `UserProfile` from scratch — it picks up tier/lastFm/
+ * to construct a `UserProfile` from scratch — it picks up lastFm/
  * streamingService from whatever's already cached.
  *
  * Always stamps `tasteRefreshedAt = now` so the TTL window resets.
@@ -343,30 +344,10 @@ export async function applyTastePatch(
   return true;
 }
 
-// ── Tier helpers ──────────────────────────────────────────────────────────────
+// ── Greeting ──────────────────────────────────────────────────────────────────
 
-export function tierLabel(tier: UserProfile["calculatedTier"]): string {
-  return tier === "nerd" ? "Nerd" : tier === "curious" ? "Curious Fan" : "Casual Listener";
-}
-
-export function tierGreeting(tier: UserProfile["calculatedTier"] | undefined, userName?: string): string {
+export function greeting(userName?: string): string {
   const firstName = userName?.trim().split(/\s+/)[0];
   if (firstName) return `Good evening, ${firstName}`;
   return "Good evening";
-}
-
-export function tierBadgeLabel(tier: UserProfile["calculatedTier"]): string {
-  return tier === "nerd" ? "Nerd Mode" : tier === "curious" ? "Curious" : "Casual";
-}
-
-export function tierGlowClass(tier: UserProfile["calculatedTier"] | undefined): string {
-  if (tier === "nerd") return "shadow-[inset_0_0_50px_rgba(236,72,153,0.15)]";
-  if (tier === "curious") return "shadow-[inset_0_0_50px_rgba(59,130,246,0.15)]";
-  return "shadow-[inset_0_0_50px_rgba(34,197,94,0.15)]";
-}
-
-export function tierBadgeColor(tier: UserProfile["calculatedTier"] | undefined): string {
-  if (tier === "nerd") return "bg-pink-500/20 text-pink-400";
-  if (tier === "curious") return "bg-blue-500/20 text-blue-400";
-  return "bg-green-500/20 text-green-400";
 }

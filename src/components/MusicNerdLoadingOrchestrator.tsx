@@ -16,7 +16,6 @@ interface Props {
   hasNuggets?: boolean;
   shortId: string | null;
   trackId: string;
-  tier: string;
   listenCount: number;
   focusZone: string;
   topFocusIndex: number;
@@ -82,7 +81,6 @@ export default function MusicNerdLoadingOrchestrator({
   hasNuggets = false,
   shortId,
   trackId,
-  tier,
   listenCount,
   focusZone,
   topFocusIndex,

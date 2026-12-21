@@ -158,5 +158,8 @@ export interface UserProfile {
    *  background refresh TTL (`useBackgroundTasteRefresh`). Undefined for
    *  pre-feature profiles → treated as stale and refreshed on next load. */
   tasteRefreshedAt?: string;
+  /** Legacy field. Listener tiers were removed; every profile now carries
+   *  STORY_DEPTH ("curious"). The union stays so profiles stored before the
+   *  change still parse. Nothing should branch on this value. */
   calculatedTier: "casual" | "curious" | "nerd";
 }

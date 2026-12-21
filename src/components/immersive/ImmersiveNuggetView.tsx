@@ -783,7 +783,7 @@ export default function ImmersiveNuggetView({
         </svg>
       </button>
 
-      {/* Screen-edge glow — tier-colored border effect. Breathes while
+      {/* Screen-edge glow — accent-colored border effect. Breathes while
           research is in flight so the state reads from anywhere on the
           screen, not just the logo in the corner. Settles to the static
           glow the moment research finishes. */}

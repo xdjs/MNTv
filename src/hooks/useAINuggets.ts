@@ -19,6 +19,7 @@ import {
   selectSeedFacts,
   mergeStreamedNugget,
 } from "@/lib/artistFactToNugget";
+import { STORY_DEPTH } from "@/lib/storyDepth";
 
 // Back-compat re-export for any consumer that imported
 // isValidSourceShape from this module before it moved to
@@ -249,7 +250,7 @@ export function useAINuggets(
   regenerateKey: number = 0,
   coverArtUrl?: string,
   artistImageUrl?: string,
-  tier: "casual" | "curious" | "nerd" = "casual",
+  tier: "casual" | "curious" | "nerd" = STORY_DEPTH,
   topArtists?: string[],
   topTracks?: string[],
   // Non-primary artists on the track (e.g. for "Better" by Ty Symph,

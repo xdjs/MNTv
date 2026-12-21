@@ -4,7 +4,7 @@ import { fetchSpotifyTaste } from "@/hooks/useSpotifyAuth";
 /**
  * Profile fields that a fresh Spotify taste fetch populates. Separated
  * from the full `UserProfile` so callers can merge the patch onto an
- * existing profile without overwriting tier/lastFm/etc.
+ * existing profile without overwriting lastFm/etc.
  */
 export type SpotifyProfilePatch = Pick<
   UserProfile,

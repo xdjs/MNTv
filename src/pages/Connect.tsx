@@ -2,7 +2,7 @@ import { useNavigate, useSearchParams, Navigate } from "react-router-dom";
 import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import PageTransition from "@/components/PageTransition";
 import MusicNerdLogo from "@/components/MusicNerdLogo";
 import { useUserProfile, getStoredProfile } from "@/hooks/useMusicNerdState";
@@ -15,9 +15,8 @@ import { useAppleMusicToken } from "@/hooks/useAppleMusicToken";
 import { useSpotifyPostSigninSync } from "@/hooks/useSpotifyPostSigninSync";
 import { ensureSupabaseSession } from "@/lib/ensureSupabaseSession";
 import SpotifySyncingOverlay from "@/components/SpotifySyncingOverlay";
-import { useTierGate, TIER_CONFIRMED_STORAGE_KEY } from "@/contexts/TierGateContext";
-
-type Tier = "casual" | "curious" | "nerd";
+import { usePreGenGate, PREGEN_GATE_STORAGE_KEY, PREGEN_GATE_EVENT } from "@/contexts/PreGenGateContext";
+import { STORY_DEPTH } from "@/lib/storyDepth";
 
 const slideVariants = {
   enter: (dir: number) => ({ x: dir > 0 ? 60 : -60, opacity: 0 }),
@@ -82,7 +81,7 @@ export default function Connect() {
   const { session, loading: authLoading } = useAuth();
   const hasProfile = !!profile || !!getStoredProfile();
   // Captured once at mount via useRef so a later sessionStorage clear
-  // (handleTierSelect success path, or the 10s escape-hatch timer
+  // (finishOnboarding success path, or the 10s escape-hatch timer
   // below) doesn't yank the blank fallback out from under a user
   // whose auth is still resolving. Mirrors the pattern already used
   // by ConnectInner's oauthPendingOnMount.
@@ -99,9 +98,9 @@ export default function Connect() {
   // Returning user short-circuits via <Navigate> before ConnectInner
   // mounts, so the OAuth-pending reset lives here at the parent
   // level. The paint-order concern (PreparingExperience briefly
-  // showing stale tierConfirmed=true) is now handled upstream by
+  // showing a stale open pre-gen gate) is now handled upstream by
   // signInWithSpotify, which clears the sessionStorage flag BEFORE
-  // the OAuth redirect — so by the time TierGateProvider's useState
+  // the OAuth redirect — so by the time PreGenGateProvider's useState
   // initializer runs after the round-trip, the flag is already gone.
   // This effect is just belt-and-suspenders for any code path that
   // somehow reaches /connect with the pending flag still set.
@@ -112,9 +111,9 @@ export default function Connect() {
     try { pending = sessionStorage.getItem(SPOTIFY_OAUTH_PENDING_KEY) === "1"; } catch { /* noop */ }
     if (!pending) return;
     try {
-      sessionStorage.removeItem(TIER_CONFIRMED_STORAGE_KEY);
+      sessionStorage.removeItem(PREGEN_GATE_STORAGE_KEY);
       sessionStorage.removeItem("musicnerd_artist_rotation_resolved");
-      window.dispatchEvent(new Event("musicnerd:tier-state-changed"));
+      window.dispatchEvent(new Event(PREGEN_GATE_EVENT));
     } catch { /* noop */ }
   }, []);
 
@@ -135,7 +134,7 @@ export default function Connect() {
 
   // Blank fallback while session resolves after OAuth return — hides
   // ConnectInner so SpotifySyncingOverlay doesn't flash between the
-  // Spotify accept screen and the tier picker. bg-black matches
+  // Spotify accept screen and the preparing splash. bg-black matches
   // PreparingExperience exactly to avoid a color jump.
   if (oauthPendingFlag && (authLoading || !session) && !oauthEscapeTriggered) {
     return <div className="min-h-screen bg-black" />;
@@ -167,7 +166,7 @@ export default function Connect() {
 function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: string | null; oauthFailed?: boolean }) {
   const navigate = useNavigate();
   const { saveProfile } = useUserProfile();
-  const { confirmTier } = useTierGate();
+  const { allowPreGen } = usePreGenGate();
   // Synchronous check: are we landing here from a fresh Spotify OAuth?
   // Two signals, OR'd:
   //   1. `signInWithSpotify` set sessionStorage["musicnerd_spotify_oauth_pending"]
@@ -176,15 +175,15 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
   //      Read synchronously here so the overlay is up on the very first
   //      frame, before AuthContext finishes resolving the session.
   //   2. `user.app_metadata.provider === "spotify"` — once auth
-  //      resolves, keeps the overlay up until tier-pick advances `step`.
-  // The flag is cleared in `handleTierSelect` (success path) and
+  //      resolves (no longer used; see isFreshSpotifyOAuth below).
+  // The flag is cleared in `finishOnboarding` (success path) and
   // `useSignOut` (sign-out path). `useSpotifyPostSigninSync.onSynced`
   // also clears it as belt-and-suspenders so a user who closes the tab
-  // mid-tier-pick doesn't carry the flag into the next sign-in.
+  // mid-onboarding doesn't carry the flag into the next sign-in.
   const { user: authUser } = useAuth();
   // Captured once at mount via useRef. useMemo with [] would let React
   // discard and recompute, which could re-read sessionStorage after
-  // handleTierSelect has cleared the flag.
+  // finishOnboarding has cleared the flag.
   const oauthPendingOnMount = useRef<boolean>(
     (() => {
       try {
@@ -204,12 +203,13 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
   // user finishes onboarding or hits the escape hatch.
   const isFreshSpotifyOAuth = oauthPendingOnMount;
 
-  // Tier-pick reset on fresh OAuth lives at the parent Connect level
-  // now (so it fires for returning users who short-circuit via
+  // The pre-gen gate reset on fresh OAuth lives at the parent Connect
+  // level (so it fires for returning users who short-circuit via
   // <Navigate> before ConnectInner mounts).
 
-  const [step, setStep] = useState(0);
-  const [direction, setDirection] = useState(1);
+  // Flips true once a service is connected and its taste fetch has
+  // resolved; the effect below then saves the profile and moves on.
+  const [tasteSynced, setTasteSynced] = useState(false);
   const [spotifyConnecting, setSpotifyConnecting] = useState(false);
   const [spotifyConnected, setSpotifyConnected] = useState(false);
   const [spotifyError, setSpotifyError] = useState<string | null>(null);
@@ -226,8 +226,8 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
   const [appleMusicConnecting, setAppleMusicConnecting] = useState(false);
   const [appleMusicConnected, setAppleMusicConnected] = useState(() => hasMusicToken);
   const [appleMusicError, setAppleMusicError] = useState<string | null>(null);
-  // Non-blocking notice when the Apple taste fetch returns null. Shown on
-  // the tier picker step so the user understands why Browse will look
+  // Non-blocking notice when the Apple taste fetch returns null. Shown
+  // above the Continue button so the user understands why Browse will look
   // sparse on first load. Apple's heavy-rotation + recent/played combo is
   // softer than Spotify's explicit top-artists endpoint and more likely
   // to fail on new accounts with little listening history.
@@ -256,7 +256,7 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
       if (patch.artistIds) setPendingArtistIds(patch.artistIds);
       if (patch.trackImages) setPendingTrackImages(patch.trackImages);
       if (patch.likedTracks) setPendingLikedTracks(patch.likedTracks);
-      setStep(1);
+      setTasteSynced(true);
     },
   });
 
@@ -275,8 +275,6 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
   useEffect(() => {
     prewarmSpotifyTaste();
   }, []);
-
-  const goNext = (delta = 1) => { setDirection(delta); setStep((s) => s + delta); };
 
   const handleConnectSpotify = async () => {
     setSpotifyConnecting(true);
@@ -346,9 +344,9 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
         // Fetch the user's Apple Music taste profile. Both services
         // populate the same pending* state. A null return means Apple
         // returned an error, the MUT is invalid, or the user has no
-        // listening history yet — in all cases we proceed to the tier
-        // picker rather than blocking onboarding, but set a warning
-        // state so the user understands why Browse starts sparse.
+        // listening history yet — in all cases onboarding still
+        // completes, but we hold on this screen with a warning and a
+        // Continue button so the user understands why Browse starts sparse.
         const taste = await fetchAppleMusicTaste(musicUserToken);
         if (taste) {
           setPendingTopArtists(taste.topArtists);
@@ -357,16 +355,14 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
           setPendingArtistImages(taste.artistImages);
           setPendingArtistIds(taste.artistIds);
           if (taste.trackImages.length) setPendingTrackImages(taste.trackImages);
+          // Finish onboarding once the taste fetch resolves — matches
+          // the Spotify post-OAuth handler (`onSynced` above).
+          setTasteSynced(true);
         } else {
           setAppleTasteWarning(
             "We couldn't pull your Apple Music library yet — Browse will start with demo tracks. Play a few and personalized rows will fill in."
           );
         }
-        // Jump to tier picker once the taste fetch resolves — matches
-        // the Spotify post-OAuth handler in the sessionStorage useEffect
-        // above, which does the same setStep(1) after piping Spotify
-        // taste data into the pending state.
-        setStep(1);
       } else {
         // Null return = popup cancelled, SDK load failure, or dev token fetch failed.
         // initiateAppleMusicAuth logs the specific cause; surface a generic hint here.
@@ -380,7 +376,7 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
     }
   };
 
-  const handleTierSelect = (t: Tier) => {
+  const finishOnboarding = () => {
     // Use explicit connection flags instead of inferring from taste data —
     // a new Spotify account can legitimately return 0 top artists, which
     // previously caused us to fall through to "Apple Music" if that was
@@ -400,7 +396,7 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
       trackImages: pendingTrackImages.length ? pendingTrackImages : undefined,
       likedTracks: pendingLikedTracks.length ? pendingLikedTracks : undefined,
       lastFmUsername: lastFmUsername.trim() || undefined,
-      calculatedTier: t,
+      calculatedTier: STORY_DEPTH,
       // Stamp tasteRefreshedAt explicitly — pendingTop* came from the
       // post-signin sync's fetchSpotifyTaste call moments ago, so the
       // 24h TTL window starts now. saveProfile no longer auto-stamps,
@@ -410,12 +406,9 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
       tasteRefreshedAt: pendingTopArtists ? new Date().toISOString() : undefined,
     };
     saveProfile(profile);
-    // Confirm tier for this session — unblocks StoriesProvider /
-    // ArtistUpdatesProvider, which were holding pre-gen until the user
-    // explicitly picked a tier this login. Without this call /preparing
-    // would render its own tier-pick step on top of the user's choice
-    // here.
-    confirmTier(t);
+    // Onboarding is done — unblocks StoriesProvider /
+    // ArtistUpdatesProvider, which hold pre-gen until sign-in finishes.
+    allowPreGen();
     sessionStorage.removeItem("musicnerd_redirect");
     // Clear the OAuth-pending flag — we're past the post-signin window.
     try { sessionStorage.removeItem(SPOTIFY_OAUTH_PENDING_KEY); } catch { /* ignore */ }
@@ -427,11 +420,13 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
     navigate(`/preparing?next=${encodeURIComponent(next)}`);
   };
 
-  const tiers = [
-    { id: "casual" as Tier, label: "Casual Listener", desc: "Just here for the vibes", emoji: "🎵", color: "border-green-500/40 hover:border-green-500 hover:shadow-[0_0_25px_rgba(34,197,94,0.25)]", badge: "bg-green-500/20 text-green-400", hint: "Accessible language · feel-good discoveries · easy listening facts" },
-    { id: "curious" as Tier, label: "Curious Fan", desc: "I like knowing the backstory", emoji: "🎼", color: "border-blue-500/40 hover:border-blue-500 hover:shadow-[0_0_25px_rgba(59,130,246,0.25)]", badge: "bg-blue-500/20 text-blue-400", hint: "Production details · cultural context · deeper backstories" },
-    { id: "nerd" as Tier, label: "Hardcore Nerd", desc: "Give me every detail", emoji: "🎛️", color: "border-pink-500/40 hover:border-pink-500 hover:shadow-[0_0_25px_rgba(236,72,153,0.25)]", badge: "bg-pink-500/20 text-pink-400", hint: "Obscure influences · technical breakdowns · full music nerd mode" },
-  ];
+  // Runs after the pending* setters above have committed, so the saved
+  // profile carries the taste data that was just fetched.
+  const finishOnboardingRef = useRef(finishOnboarding);
+  finishOnboardingRef.current = finishOnboarding;
+  useEffect(() => {
+    if (tasteSynced) finishOnboardingRef.current();
+  }, [tasteSynced]);
 
   return (
     <PageTransition>
@@ -444,11 +439,7 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
       {/* `isFreshSpotifyOAuth` is the synchronous mount-time check that
           paves over the 600ms gap before `spotifySyncing` flips true.
           It stays true until the sync resolves — at which point
-          `onSynced` advances `step` to 1, and from there the user is
-          past step 0 anyway, so the overlay doesn't need to keep
-          gating. We dismiss it once any of:
-            - sync flag flipped false (success or short-circuit), AND
-            - we're on step 1 or beyond (synced data populated). */}
+          `onSynced` finishes onboarding and we navigate away. */}
       {/* Overlay shows ONLY for ACTIVE sync (in flight or initial
           mount after OAuth return). When sync errors, the overlay
           DISMISSES so the user can click the Spotify button below
@@ -458,7 +449,7 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
           left the user stuck on an overlay whose "Try again"
           button just re-ran the broken sync. */}
       <SpotifySyncingOverlay
-        visible={spotifySyncing || (isFreshSpotifyOAuth && step === 0)}
+        visible={spotifySyncing || isFreshSpotifyOAuth}
         error={null}
         onRetry={retrySync}
       />
@@ -470,19 +461,9 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
             <MusicNerdLogo size={48} glow />
           </motion.div>
 
-          {/* Step dots */}
-          <div className="flex gap-2">
-            {[0, 1].map((i) => (
-              <div key={i} className={`h-1.5 rounded-full transition-all duration-300 ${i === step ? "w-6 bg-primary" : i < step ? "w-3 bg-primary/50" : "w-3 bg-foreground/15"}`} />
-            ))}
-          </div>
-
           <div className="w-full overflow-hidden">
-            <AnimatePresence mode="wait" custom={direction}>
-
-              {/* ── Step 0: Connect Spotify ── */}
-              {step === 0 && (
-                <motion.div key="step-0" custom={direction} variants={slideVariants} initial="enter" animate="center" exit="exit" transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="flex flex-col items-center gap-4 md:gap-6">
+              {/* ── Connect a streaming service ── */}
+                <motion.div custom={1} variants={slideVariants} initial="enter" animate="center" exit="exit" transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="flex flex-col items-center gap-4 md:gap-6">
                   {oauthFailed && (
                     <div className="w-full rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-left">
                       <p className="text-sm font-semibold text-amber-300">
@@ -585,10 +566,16 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
                       </div>
                     )}
 
+                    {appleTasteWarning && (
+                      <div className="w-full rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-4 py-3 text-sm text-yellow-200/90">
+                        {appleTasteWarning}
+                      </div>
+                    )}
+
                     {/* Continue (shown after any service connected) */}
                     {(spotifyConnected || appleMusicConnected) && (
                       <button
-                        onClick={() => goNext()}
+                        onClick={finishOnboarding}
                         className="w-full rounded-2xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground hover:opacity-90 transition-opacity"
                       >
                         Continue
@@ -596,46 +583,7 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
                     )}
                   </div>
                 </motion.div>
-              )}
-
-              {/* ── Step 1: Tier ── */}
-              {step === 1 && (
-                <motion.div key="step-1" custom={direction} variants={slideVariants} initial="enter" animate="center" exit="exit" transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="flex flex-col items-center gap-4 md:gap-6">
-                  <div className="text-center">
-                    <h1 className="text-2xl md:text-3xl font-black text-foreground tracking-tight">Choose your vibe</h1>
-                    <p className="mt-2 text-muted-foreground">This shapes how deep your music insights go.</p>
-                  </div>
-                  {appleTasteWarning && (
-                    <div className="w-full rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-4 py-3 text-sm text-yellow-200/90">
-                      {appleTasteWarning}
-                    </div>
-                  )}
-                  <div className="flex flex-col gap-3 w-full">
-                    {tiers.map((t) => (
-                      <button key={t.id} onClick={() => handleTierSelect(t.id)} className={`flex items-start gap-3 md:gap-4 w-full rounded-2xl border bg-foreground/5 px-4 md:px-5 py-3 md:py-4 text-left transition-all duration-200 ${t.color}`}>
-                        <span className="text-xl md:text-2xl mt-0.5">{t.emoji}</span>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-0.5">
-                            <span className="font-bold text-foreground">{t.label}</span>
-                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${t.badge}`}>{t.id}</span>
-                          </div>
-                          <p className="text-sm text-muted-foreground">{t.desc}</p>
-                          <p className="text-xs text-foreground/40 mt-1">{t.hint}</p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </motion.div>
-              )}
-
-            </AnimatePresence>
           </div>
-
-          {step > 0 && (
-            <button onClick={() => goNext(-1)} className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-              Back
-            </button>
-          )}
         </div>
       </div>
     </PageTransition>

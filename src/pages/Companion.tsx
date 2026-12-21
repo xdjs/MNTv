@@ -5,7 +5,8 @@ import RemoteImage from "@/components/RemoteImage";
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useArtistImage } from "@/hooks/useArtistImage";
-import { useUserProfile, tierGlowClass, tierBadgeColor, tierBadgeLabel } from "@/hooks/useMusicNerdState";
+import { useUserProfile } from "@/hooks/useMusicNerdState";
+import { STORY_DEPTH } from "@/lib/storyDepth";
 import MusicNerdLogo from "@/components/MusicNerdLogo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExternalLink, Music, BookOpen, Play } from "lucide-react";
@@ -45,12 +46,9 @@ export default function Companion() {
 
   const { profile } = useUserProfile();
 
-  // Read tier and listen count from URL search params (set by QR code from Listen page)
+  // Read listen count from URL search params (set by QR code from Listen page).
+  // Older QR links also carry ?tier=; it is ignored now that depth is fixed.
   const urlParams = useMemo(() => new URLSearchParams(window.location.search), []);
-  const urlTier = useMemo(() => {
-    const t = urlParams.get("tier");
-    return (t === "casual" || t === "curious" || t === "nerd") ? t : null;
-  }, [urlParams]);
   const urlListenCount = useMemo(() => {
     const l = parseInt(urlParams.get("listen") || "1", 10);
     return Number.isFinite(l) && l >= 1 ? l : 1;
@@ -97,8 +95,7 @@ export default function Companion() {
   const artistGenres: string[] = [];
   const artistBio = "";
 
-  const tier = urlTier || (profile?.calculatedTier as "casual" | "curious" | "nerd") || "casual";
-  const glowClass = tierGlowClass(tier);
+  const tier = STORY_DEPTH;
 
   useEffect(() => {
     if (!trackInfo) return;
@@ -201,14 +198,11 @@ export default function Companion() {
   }
 
   return (
-    <div className={`min-h-screen bg-background ${glowClass}`} style={{ fontFamily: "'Nunito Sans', sans-serif" }}>
+    <div className="min-h-screen bg-background shadow-[inset_0_0_50px_rgba(236,72,153,0.15)]" style={{ fontFamily: "'Nunito Sans', sans-serif" }}>
       {/* Header */}
       <header className="sticky top-0 z-20 flex items-center gap-3 px-5 py-4 bg-background/80 backdrop-blur-xl border-b border-border/50">
         <MusicNerdLogo size={32} />
         <span className="text-sm font-bold text-foreground/70 tracking-wide">MUSICNERD</span>
-        <span className={`ml-auto text-[10px] font-bold px-2.5 py-1 rounded-full ${tierBadgeColor(tier)}`}>
-          ● {tierBadgeLabel(tier)}
-        </span>
       </header>
 
       {/* Artist Hero */}

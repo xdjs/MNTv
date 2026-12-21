@@ -25,7 +25,7 @@
  */
 
 import { supabase } from "@/integrations/supabase/client";
-import { TIER_CONFIRMED_STORAGE_KEY } from "@/contexts/TierGateContext";
+import { PREGEN_GATE_STORAGE_KEY } from "@/contexts/PreGenGateContext";
 
 const SPOTIFY_CLIENT_ID = import.meta.env.VITE_SPOTIFY_CLIENT_ID as string;
 // `user-library-read` was added 2026-05-10 so spotify-taste can call
@@ -49,8 +49,8 @@ const SPOTIFY_SCOPES =
  * mount to keep the syncing overlay visible from the very first frame
  * after the OAuth callback — Supabase's `detectSessionInUrl` consumes
  * the URL hash before React paints, so we can't detect the callback
- * from `window.location.hash`. The flag is cleared once tier-pick
- * completes (handleTierSelect) or sign-out fires.
+ * from `window.location.hash`. The flag is cleared once onboarding
+ * completes (finishOnboarding) or sign-out fires.
  */
 export const SPOTIFY_OAUTH_PENDING_KEY = "musicnerd_spotify_oauth_pending";
 
@@ -64,10 +64,10 @@ export async function signInWithSpotify(): Promise<void> {
   try {
     sessionStorage.setItem(SPOTIFY_OAUTH_PENDING_KEY, "1");
     // Clear session-scoped flags BEFORE the OAuth redirect so that
-    // TierGateProvider's useState initializer reads the cleared
-    // state on the very first render of /preparing — no warming-
-    // spinner flash before the tier picker, no stale rotation cursor.
-    sessionStorage.removeItem(TIER_CONFIRMED_STORAGE_KEY);
+    // PreGenGateProvider's useState initializer reads the cleared
+    // state on the very first render after the round-trip — no
+    // pre-generation before sign-in finishes, no stale rotation cursor.
+    sessionStorage.removeItem(PREGEN_GATE_STORAGE_KEY);
     sessionStorage.removeItem("musicnerd_artist_rotation_resolved");
   } catch {
     // Storage disabled — the overlay will still come up via the
@@ -78,8 +78,8 @@ export async function signInWithSpotify(): Promise<void> {
     provider: "spotify",
     options: {
       scopes: SPOTIFY_SCOPES,
-      // Returning users with cached profile land on the tier picker
-      // directly. Genuinely-new users bounce through /connect via
+      // Returning users with cached profile land on the preparing
+      // splash directly. Genuinely-new users bounce through /connect via
       // ProtectedRoute for the onboarding sync.
       // ⚠ /preparing MUST be in Supabase dashboard's allowed redirect
       // URLs alongside /connect.
