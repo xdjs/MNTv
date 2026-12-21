@@ -82,14 +82,21 @@ export async function coverage(
   // caller says who is on a song. It never reads the feed or asks for research.
   const linking = input?.link === true;
   const song = input?.song;
+  // The title of the song being played. An artist with stories but none
+  // about this song gets the song researched (Pete, 2026-12-21).
+  const track = input?.track;
   if (
     typeof id !== "string" || !uuid.test(id) ||
     !Object.hasOwn(origins, environment) ||
     (linking
       ? typeof song !== "string" || !/^[A-Za-z0-9]{22}$/.test(song)
       : song !== undefined || input?.link !== undefined) ||
+    (track !== undefined &&
+      (linking || typeof track !== "string" || !track.trim() ||
+        track.length > 200 || /[\u0000-\u001f]/.test(track))) ||
     Object.keys(input).some((k) =>
-      k !== "artistId" && k !== "environment" && k !== "song" && k !== "link"
+      k !== "artistId" && k !== "environment" && k !== "song" &&
+      k !== "link" && k !== "track"
     )
   ) return reply(400);
   // Research is on for every artist. Each API can be switched off, or held
@@ -130,35 +137,55 @@ export async function coverage(
 
     // Do not rely on a client saying the feed is empty. A second player
     // may have already started the job or a story may have landed.
-    const read = await send(path, {
-      method: "GET",
-      cache: "no-store",
-      credentials: "omit",
-      redirect: "error",
-      signal: AbortSignal.timeout(3000),
-    });
+    const read = await send(
+      track ? path + "?track=" + encodeURIComponent(track) : path,
+      {
+        method: "GET",
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+        signal: AbortSignal.timeout(3000),
+      },
+    );
     if (!read.ok) return reply(503);
     const feed = await read.json();
     if (
       feed?.status !== "ok" || feed.artistId !== id ||
       typeof feed.generating !== "boolean"
     ) return reply(503);
-    const { track, album, artist } = feed.stories ?? {};
-    if (![track, album, artist].every(Array.isArray)) return reply(503);
-    if (!isStoryCoverageGap({ track, album, artist })) {
-      return reply(200, "covered");
-    }
+    const { track: aboutSong, album, artist } = feed.stories ?? {};
+    if (![aboutSong, album, artist].every(Array.isArray)) return reply(503);
+    // The artist comes first: with no stories of their own, the usual artist
+    // request. The song's stories never stand in for the artist's.
+    const noArtist = isStoryCoverageGap({
+      track: track ? [] : aboutSong,
+      album,
+      artist,
+    });
+    // Then the song: an artist with stories, and none about this song.
+    const noSong = !!track && !noArtist &&
+      !aboutSong.some((row: unknown) =>
+        !!row && typeof row === "object" && "kind" in row &&
+        row.kind === "track"
+      );
+    if (!noArtist && !noSong) return reply(200, "covered");
     if (feed.generating) return reply(200, "busy");
 
-    // A POST with no target asks for artist stories. Only this request
-    // carries the app key. The API deduplicates simultaneous submissions.
+    // A POST with no target asks for artist stories; one that names the
+    // song asks for stories about it. Only this request carries the app
+    // key. The API deduplicates simultaneous submissions.
     const result = await send(path, {
       method: "POST",
-      headers: { "x-api-key": key },
+      headers: noSong
+        ? { "x-api-key": key, "content-type": "application/json" }
+        : { "x-api-key": key },
+      ...(noSong ? { body: JSON.stringify({ track, about: "song" }) } : {}),
       redirect: "error",
       credentials: "omit",
       signal: AbortSignal.timeout(5000),
     });
+    // The API researches a song once: asked again, there is nothing more to do.
+    if (noSong && result.status === 409) return reply(200, "covered");
     if (result.status === 429) return reply(200, "limited");
     if (result.status !== 202) {
       console.warn("Stories rejected Generate", environment, result.status);

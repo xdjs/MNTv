@@ -4,6 +4,7 @@ import { playbackRequest, type PlayingTrack } from "@/lib/stories/playback";
 import { storyStatus } from "@/lib/stories/storyStatus";
 import { followEmptyFeed } from "@/lib/stories/followEmptyFeed";
 import { followSharedSong, type SongMemory } from "@/lib/stories/followSharedSong";
+import { followSongGap, songGapKey } from "@/lib/stories/followSongGap";
 import { linkSongStories } from "@/lib/stories/linkSongStories";
 import { requestArtistCoverage } from "@/lib/stories/requestArtistCoverage";
 import { STAGING_STORIES, readStories, storySource, type StoryFeed } from "@/lib/stories/reader";
@@ -17,6 +18,7 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
   getSpotifyToken: () => Promise<string | null>, playing = false) {
   const environment = useStoriesEnvironment();
   const attempted = useRef({ staging: new Set<string>(), production: new Set<string>() });
+  const songsAsked = useRef({ staging: new Set<string>(), production: new Set<string>() });
   const songs = useRef({
     staging: { songs: new Map<string, Set<string>>(), linked: new Set<string>() },
     production: { songs: new Map<string, Set<string>>(), linked: new Set<string>() },
@@ -56,9 +58,14 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
         return { key, feed: value };
       });
       publish(feed);
-      if (feed?.shared && signal) {
+      const owed = !feed?.shared ? []
+        : feed.gap && !feed.gap.generating ? [feed.gap.artistId, ...feed.shared.uncovered] : feed.shared.uncovered;
+      if (feed?.songGap && signal && !owed.some(id => !asked.has(id))) {
+        // Everyone on the song has stories, and the song has none: research the song.
+        if (submit && !songsAsked.current[environment].has(songGapKey(feed))) setStartedKey(key);
+        void followSongGap(feed, signal, publish, songsAsked.current[environment], submit);
+      } else if (feed?.shared && signal) {
         // A song with several artists has one follower for all of them.
-        const owed = feed.gap && !feed.gap.generating ? [feed.gap.artistId, ...feed.shared.uncovered] : feed.shared.uncovered;
         if (submit && owed.some(id => !asked.has(id))) setStartedKey(key);
         const memory: SongMemory = { attempted: asked, ...songs.current[environment] };
         void followSharedSong(feed, signal, publish, memory, submit, linkSongStories);
@@ -81,7 +88,8 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
         id: "stories:" + story.id, sourceId: story.id, trackId,
         kind: story.kind === "album" ? "context" : story.kind,
         // On a song with several artists, each card says whose story it is.
-        ...(story.together ? { kindLabel: "Together" } : story.about ? { kindLabel: "The artist · " + story.about } : {}),
+        ...(story.song ? { kindLabel: "The song" } : story.together ? { kindLabel: "Together" }
+          : story.about ? { kindLabel: "The artist · " + story.about } : {}),
         headline: story.headline, text: story.text, imageUrl: story.imageUrl,
         timestampSec: makeTimestamp(index, items.length, 300), durationMs: 7000,
       };

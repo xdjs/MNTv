@@ -110,4 +110,40 @@ describe("public Stories reader", () => {
     expect((await readStories({ ...request, track: "x".repeat(201), album: "a\0b" }, signal)).stories).toHaveLength(1);
     expect(fetch.mock.calls[1][0]).toEqual(root + "/api/artist/" + id + "/stories");
   });
+
+  it("shows an artist's stories that name the song being played first, and never guesses from a short or lowercase match", async () => {
+    const plain = { ...story, id: "bbbbbbbb-0000-4000-8000-000000000001", headline: "The Band toured Europe" };
+    const about = { ...story, id: "bbbbbbbb-0000-4000-8000-000000000002", headline: "The Band wrote Song & Dance on a ferry" };
+    serve({ artist: [plain, about] });
+    const feed = await readStories(request, signal);
+    expect(feed.stories.map(s => [s.headline, !!s.song])).toEqual([[about.headline, true], [plain.headline, false]]);
+    serve({ artist: [plain, { ...about, headline: "The Band can song & dance all night" }] });
+    expect((await readStories(request, signal)).stories.every(s => !s.song)).toBe(true);
+    serve({ artist: [plain, { ...about, headline: "The Band sang Up" }] });
+    expect((await readStories({ ...request, track: "Up" }, signal)).stories.every(s => !s.song)).toBe(true);
+  });
+
+  it("leads with the song's own stories and follows them with the artist's, and owes a song nothing once it has one", async () => {
+    const own = { ...story, id: "bbbbbbbb-0000-4000-8000-000000000003", headline: "The Band toured Europe" };
+    const song = { ...story, id: "bbbbbbbb-0000-4000-8000-000000000004", kind: "track", headline: "They cut it live" };
+    serve({ track: [song], artist: [own] });
+    const feed = await readStories(request, signal);
+    expect(feed.stories.map(s => [s.headline, !!s.song])).toEqual([[song.headline, true], [own.headline, false]]);
+    expect(feed.songGap).toBeUndefined();
+  });
+
+  it("says a song is owed its own stories when the artist has stories and the song has none", async () => {
+    const own = { ...story, id: "bbbbbbbb-0000-4000-8000-000000000005", headline: "The Band toured Europe" };
+    serve({ artist: [own] });
+    const feed = await readStories(request, signal);
+    expect(feed.songGap).toMatchObject({ artistId: id, title: "Song & Dance" });
+    expect(feed.gap).toBeUndefined();
+    // No song is asked about without one, and an artist with nothing is researched first.
+    serve({ artist: [own] });
+    expect((await readStories({ credit: request.credit }, signal)).songGap).toBeUndefined();
+    serve({ artist: [] });
+    const empty = await readStories(request, signal);
+    expect(empty.songGap).toBeUndefined();
+    expect(empty.gap).toBeDefined();
+  });
 });

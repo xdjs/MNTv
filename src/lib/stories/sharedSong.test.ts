@@ -125,3 +125,15 @@ it("treats another artist's unreadable feed as unknown: no research is owed for 
   expect(result.shared?.uncovered).toEqual([]);
   expect(result.stories.map(s => s.headline)).toEqual([k1.headline]);
 });
+
+it("puts stories that name the song being played first, from any of its artists", async () => {
+  const k1 = story("Kygo learned piano at six");
+  const kSong = story("Kygo cut “Before You Know It” in one night");
+  const aSong = story("Ava Max rewrote a verse", { text: "She changed Before You Know It the week it came out." });
+  const lower = story("Ava Max said she saw it coming before you know it");
+  serve({ [uuid(1)]: feed(uuid(1), [k1, kSong]), [uuid(2)]: feed(uuid(2), [lower, aSong]) });
+  const result = await readStories({ ...request, track: "Before You Know It (feat. Ava Max)", others: request.others!.slice(0, 1) }, signal);
+  expect(result.stories.map(s => [s.headline, s.song ? "song" : s.about])).toEqual([
+    [kSong.headline, "song"], [aSong.headline, "song"], [k1.headline, "Kygo"], [lower.headline, "Ava Max"],
+  ]);
+});
