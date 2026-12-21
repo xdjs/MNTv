@@ -42,6 +42,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private let player = MPMusicPlayerController.systemMusicPlayer
     private var observing = false
+    private var playRequest = 0                           // the latest queue asked for; main thread only
     private var hadItem = false
     private var artCache: [String: String] = [:]          // store id → art URL / data URL
     private var containers: [String: Any] = [:]           // "apple:album:…" → MusicKit item, for play()
@@ -114,18 +115,41 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
         let parts = uri.split(separator: ":").map(String.init)
         guard parts.count == 3, parts[0] == "apple" else { call.reject("not an Apple Music uri"); return }
         let (kind, id) = (parts[1], parts[2])
+        let then = call.getString("then") ?? "similar"
 
         if kind == "song" {
             DispatchQueue.main.async {
+                self.playRequest += 1
+                let request = self.playRequest
                 self.player.setQueue(with: MPMusicPlayerStoreQueueDescriptor(storeIDs: [id]))
                 self.player.prepareToPlay { error in
-                    if let error { call.reject("Apple Music couldn't play this song: \(error.localizedDescription)"); return }
-                    self.player.play()
-                    call.resolve()
+                    DispatchQueue.main.async {
+                        // A newer pick replaced this one: it reports for itself.
+                        guard request == self.playRequest else { call.resolve(); return }
+                        guard let error else {
+                            self.player.play()
+                            call.resolve()
+                            self.continueAfter(id, request, then)
+                            return
+                        }
+                        // The player often reports a loading error for a song that then
+                        // plays. Believe it only if the song is not there a moment later.
+                        self.player.play()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            if request != self.playRequest || self.player.nowPlayingItem?.playbackStoreID == id {
+                                call.resolve()
+                                if request == self.playRequest { self.continueAfter(id, request, then) }
+                            } else {
+                                call.reject("Apple Music couldn't play this song: \(error.localizedDescription)")
+                            }
+                        }
+                    }
                 }
             }
             return
         }
+        // Any other queue replaces a picked song and what would have followed it.
+        DispatchQueue.main.async { self.playRequest += 1 }
 
         // Albums, playlists and stations go through MusicKit's system player.
         Task {
@@ -149,6 +173,39 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
             } catch {
                 call.reject("Apple Music couldn't play this: \(error.localizedDescription)")
             }
+        }
+    }
+
+    /// A song picked on its own is followed by more music, the way Apple Music's autoplay
+    /// does. `then` says what: "artist" (picked on an artist's page) more by that artist,
+    /// "album" the rest of its album, otherwise its station, or more by the artist without one.
+    private func continueAfter(_ id: String, _ request: Int, _ then: String) {
+        Task {
+            do {
+                var songRequest = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
+                songRequest.properties = [.station, .artists, .albums]
+                guard let song = try await songRequest.response().items.first else { return }
+                guard await MainActor.run(body: { request == self.playRequest }) else { return }
+                var more: [String] = []
+                if then == "album", let album = try await song.albums?.first?.with([.tracks]) {
+                    let ids = (album.tracks ?? []).map { $0.id.rawValue }
+                    if let at = ids.firstIndex(of: id) { more = Array(ids[(at + 1)...]) }
+                } else if then != "artist", let station = song.station {
+                    do {
+                        try await SystemMusicPlayer.shared.queue.insert(station, position: .tail)
+                        return
+                    } catch {}
+                }
+                if more.isEmpty, then != "album", let artist = try await song.artists?.first?.with([.topSongs]) {
+                    more = Array((artist.topSongs ?? []).map { $0.id.rawValue }.filter { $0 != id }.prefix(25))
+                }
+                guard !more.isEmpty else { return }
+                let ids = more
+                await MainActor.run {
+                    guard request == self.playRequest else { return }
+                    self.player.append(MPMusicPlayerStoreQueueDescriptor(storeIDs: ids))
+                }
+            } catch {}
         }
     }
 

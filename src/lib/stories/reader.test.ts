@@ -111,6 +111,21 @@ describe("public Stories reader", () => {
     expect(fetch.mock.calls[1][0]).toEqual(root + "/api/artist/" + id + "/stories");
   });
 
+  it("labels a story researched for the song that never names it as the album's, after the song's own", async () => {
+    const t = (n: number, headline: string) => ({ ...story, kind: "track", id: `cccccccc-0000-4000-8000-00000000000${n}`, headline });
+    const ofAlbum = t(1, "The Band recorded the album in Nashville");
+    // Another service's spelling of the title still names the song.
+    const ofSong = t(2, "The Band wrote Song and Dance on two dollars");
+    const plain = { ...story, id: "cccccccc-0000-4000-8000-000000000003", headline: "The Band toured Europe" };
+    serve({ track: [ofAlbum, ofSong], artist: [plain] });
+    const feed = await readStories(request, signal);
+    expect(feed.stories.map(s => [s.headline, !!s.song, !!s.ofAlbum])).toEqual([
+      [ofSong.headline, true, false],
+      [ofAlbum.headline, true, true],
+      [plain.headline, false, false],
+    ]);
+  });
+
   it("shows an artist's stories that name the song being played first, and never guesses from a short or lowercase match", async () => {
     const plain = { ...story, id: "bbbbbbbb-0000-4000-8000-000000000001", headline: "The Band toured Europe" };
     const about = { ...story, id: "bbbbbbbb-0000-4000-8000-000000000002", headline: "The Band wrote Song & Dance on a ferry" };

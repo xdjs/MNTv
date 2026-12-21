@@ -20,6 +20,8 @@ import { STAGING_STORIES } from "@/lib/stories/reader";
 import { INTERNAL_BUILD } from "@/lib/stories/buildKind";
 import ServerSwitch from "@/components/native/ServerSwitch";
 import HomeStoriesRail from "@/components/native/HomeStoriesRail";
+import { railSongs } from "@/lib/stories/railSongs";
+import { useStoriesEnvironment } from "@/hooks/useStoriesEnvironment";
 import NativePreparing, { type RailStatus } from "@/components/native/NativePreparing";
 import { stagingTracks } from "@/lib/stories/stagingCatalog";
 import { DEMO_TRACKS, getDemoTrackUri } from "@/data/seedNuggets";
@@ -51,6 +53,7 @@ export default function NativeHome() {
     return () => clearTimeout(t);
   }, []);
   const service = useChosenService();
+  const storiesEnvironment = useStoriesEnvironment();
   const entered = musicNerd.authenticated || skippedLogin;
   const session = useNativeSession(entered && !!service);
   const music = useNativeMusic(entered && session.ready ? service : null, true);
@@ -195,13 +198,14 @@ export default function NativeHome() {
         {/* Saved stories for the artists behind those rows: read, then play. */}
         {STAGING_STORIES && (
           <HomeStoriesRail
-            songs={[
-              ...(music.nowPlaying ? [{
+            songs={railSongs(
+              music.sections.flatMap(section => section.items).map(item => ({ ...item, subtitle: item.subtitle ?? "" })),
+              music.nowPlaying ? {
                 title: music.nowPlaying.title, subtitle: music.nowPlaying.artist, uri: music.nowPlaying.uri,
                 image: music.nowPlaying.albumArt?.startsWith("data:") ? undefined : music.nowPlaying.albumArt,
-              }] : []),
-              ...music.sections.flatMap(section => section.items).map(item => ({ ...item, subtitle: item.subtitle ?? "" })),
-            ]}
+              } : undefined,
+              service + "|" + storiesEnvironment,
+            )}
             apple={service === "Apple Music"}
             onPlay={openRowItem}
             onStatus={setRailStatus}

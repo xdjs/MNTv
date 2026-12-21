@@ -14,7 +14,8 @@ const support = { kind: "support" };
 async function check(
   artist: unknown[],
   generating = false,
-  alreadyRunning = false,
+  // Kept for the callers that name the race; the API's reply no longer differs.
+  _alreadyRunning = false,
 ) {
   const env: Record<string, string> = {
     SUPABASE_URL: "https://auth.example.org",
@@ -51,7 +52,8 @@ async function check(
           ran: false,
         });
       }
-      return Response.json({ status: "ok", jobId, alreadyRunning }, {
+      // MusicNerdAPI#187: 202 with the stories, whoever queued the job.
+      return Response.json({ status: "ok", artistId, generating: true }, {
         status: 202,
       });
     },
@@ -67,8 +69,13 @@ Deno.test("recommendations and support leave a gap, including a race with anothe
     if (outcome !== "queued" || posts.length !== 2 || tasks !== 1) {
       throw Error("Never queued");
     }
+    // Another listener queued it a moment earlier. The API no longer says
+    // who did, so this one offers to drive it too; the worker that already
+    // holds the job turns it away (`ran: false`), and no second job exists.
     const race = await check(rows, false, true);
-    if (race.outcome !== "busy" || race.posts.length !== 1 || race.tasks) {
+    if (
+      race.outcome !== "queued" || race.posts.length !== 2 || race.tasks !== 1
+    ) {
       throw Error("Duplicate work");
     }
     const active = await check(rows, true);

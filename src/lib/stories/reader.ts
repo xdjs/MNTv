@@ -56,7 +56,11 @@ const card = z.object({
 
 /** `song`: the story names the song being played. On a song with several artists: `about` is
  *  whose story it is, `together` one about them both. */
-export type PublishedStory = z.output<typeof card> & { about?: string; together?: boolean; song?: boolean };
+export type PublishedStory = z.output<typeof card> & {
+  about?: string; together?: boolean; song?: boolean;
+  /** Researched for the song, and about its album: labelled as the album's. */
+  ofAlbum?: boolean;
+};
 export type StoryFeed = {
   stories: PublishedStory[];
   generating: boolean;
@@ -68,7 +72,9 @@ export type StoryFeed = {
   /** The recording is known, but Music Nerd has no single artist for its credit. */
   missing?: boolean;
   /** `generating` is the first artist's own job; the feed's flag also covers the other artists'. */
-  gap?: { artistId: string; generating?: boolean; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
+  /** `about` is the song being played, when it can be named to Music Nerd: it is researched first. */
+  gap?: { artistId: string; generating?: boolean; about?: { track: string; song: string };
+    refresh: (signal: AbortSignal) => Promise<StoryFeed> };
   /** A song with several credited artists: the song on Spotify, its first artist, the other
    *  artists with no stories of their own yet, and how to read all of it again. */
   shared?: { song?: string; artistId: string; uncovered: string[]; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
@@ -122,15 +128,27 @@ export function namesSong(text: string, title: string, artists: string[] = []) {
   return /\s/.test(wanted) && /\p{Lu}/u.test(wanted) && mentions(body, wanted, true);
 }
 
-/** A story researched for the song, or an artist's story that names it, is about the song. */
+/** A text as it would be said aloud: case, punctuation and "&" for "and" make no difference. */
+const said = (text: string) => " " + text.normalize("NFKC").toLowerCase().replace(/&|\+/g, " and ")
+  .replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
+
+/**
+ * A story researched for the song, or an artist's story that names it, is about the song.
+ * One researched for the song that never names it is about what surrounds the song, most
+ * often its album (Pete, 2026-12-21): it keeps its place with the song's stories and says so.
+ */
 function aboutSong(story: PublishedStory, title: string, artists: string[]): PublishedStory {
-  const named = story.kind === "artist" && namesSong(story.headline + "\n" + story.text, title, artists);
-  return story.kind === "track" || named ? { ...story, song: true } : story;
+  const text = story.headline + "\n" + story.text;
+  if (story.kind === "track") {
+    return !title || said(text).includes(said(title)) ? { ...story, song: true } : { ...story, song: true, ofAlbum: true };
+  }
+  return story.kind === "artist" && namesSong(text, title, artists) ? { ...story, song: true } : story;
 }
 
-/** Stories about the song first, in their own order; the rest keep theirs. */
+/** Stories about the song first, then those about its album, in their own order; the rest keep theirs. */
 function songFirst(stories: PublishedStory[]) {
-  return [...stories.filter(story => story.song), ...stories.filter(story => !story.song)];
+  return [...stories.filter(story => story.song && !story.ofAlbum), ...stories.filter(story => story.ofAlbum),
+    ...stories.filter(story => !story.song)];
 }
 
 export function sameLabel(a: string, b: string) {
@@ -304,6 +322,7 @@ async function readPage(api: StoriesApi, path: string, artistId: string, query: 
   };
   // An artist with stories and none researched for this song: the song is owed its own.
   const track = query.get("track");
+  if (feed.gap && track && songId) feed.gap.about = { track, song: songId };
   // Only a song known on Spotify can be asked about: Music Nerd checks the title against it.
   if (track && songId && !gap && stories.length && !stories.some(story => story.kind === "track")) {
     feed.songGap = { artistId, title: track, song: songId, refresh };

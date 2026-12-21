@@ -13,12 +13,12 @@ const headers = {
 
 // Start the job now. Staging has no scheduler, and production's runs once a
 // minute, which left a listener waiting a minute for nothing. Each call
-// claims at most one Stories phase for this artist. Only the listener that
-// queued a new job may drive it. Never retry a lost or unsuccessful response.
+// claims at most one Stories phase for this artist, and a worker that already
+// holds the job turns a second caller away. Never retry a lost or unsuccessful
+// response.
 async function runStoryPhases(
   origin: string,
   artistId: string,
-  jobId: string,
   send: typeof fetch,
 ) {
   try {
@@ -43,7 +43,7 @@ async function runStoryPhases(
       if (
         result?.status !== "ok" || result.ran !== true ||
         result.kind !== "stories_generate" || result.artistId !== artistId ||
-        result.jobId !== jobId || typeof result.done !== "boolean" ||
+        typeof result.done !== "boolean" ||
         result.waiting || typeof result.progress !== "string" ||
         !result.progress.trim() ||
         result.progress.startsWith("failed:")
@@ -87,7 +87,13 @@ export async function coverage(
   // 2026-12-21). The API checks the title against Spotify's record of that
   // track and that the artist is on it, so no made-up title is researched.
   const track = input?.track;
-  const validSong = typeof song === "string" && /^[A-Za-z0-9]{22}$/.test(song);
+  // A song is named by its Spotify track ID or, for a listener on another
+  // service, by its recording's ISRC: the API follows either to the credit.
+  const byIsrc = typeof song === "string" &&
+    /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(song);
+  const validSong = byIsrc ||
+    typeof song === "string" && /^[A-Za-z0-9]{22}$/.test(song);
+  const named = byIsrc ? { isrc: song } : { song };
   if (
     typeof id !== "string" || !uuid.test(id) ||
     !Object.hasOwn(origins, environment) ||
@@ -129,7 +135,7 @@ export async function coverage(
       const linked = await send(path + "/credits", {
         method: "POST",
         headers: { "x-api-key": key, "content-type": "application/json" },
-        body: JSON.stringify({ song }),
+        body: JSON.stringify(named),
         redirect: "error",
         credentials: "omit",
         signal: AbortSignal.timeout(7000),
@@ -157,15 +163,16 @@ export async function coverage(
     ) return reply(503);
     const { track: aboutSong, album, artist } = feed.stories ?? {};
     if (![aboutSong, album, artist].every(Array.isArray)) return reply(503);
-    // The artist comes first: with no stories of their own, the usual artist
-    // request. The song's stories never stand in for the artist's.
+    // The artist's own stories. The song's never stand in for them.
     const noArtist = isStoryCoverageGap({
       track: track ? [] : aboutSong,
       album,
       artist,
     });
-    // Then the song: an artist with stories, and none about this song.
-    const noSong = !!track && !noArtist &&
+    // The song comes first (Pete, 2026-12-21): a song with no stories about
+    // it is researched before the artist. When nothing can be researched
+    // about it, the same request goes on to the artist.
+    const noSong = !!track &&
       !aboutSong.some((row: unknown) =>
         !!row && typeof row === "object" && "kind" in row &&
         row.kind === "track"
@@ -173,35 +180,44 @@ export async function coverage(
     if (!noArtist && !noSong) return reply(200, "covered");
     if (feed.generating) return reply(200, "busy");
 
-    // A POST with no target asks for artist stories; one that names the
-    // song asks for stories about it. Only this request carries the app
-    // key. The API deduplicates simultaneous submissions.
-    const result = await send(path, {
-      method: "POST",
-      headers: noSong
-        ? { "x-api-key": key, "content-type": "application/json" }
-        : { "x-api-key": key },
-      ...(noSong
-        ? { body: JSON.stringify({ track, about: "song", song }) }
-        : {}),
-      redirect: "error",
-      credentials: "omit",
-      signal: AbortSignal.timeout(5000),
-    });
-    // The API researches a song once: asked again, there is nothing more to do.
-    if (noSong && result.status === 409) return reply(200, "covered");
-    if (result.status === 429) return reply(200, "limited");
+    // A POST that names the song asks for stories about it; one with no
+    // target asks for artist stories. Only these requests carry the app key.
+    // The API deduplicates simultaneous submissions.
+    const ask = (song: boolean) =>
+      send(path, {
+        method: "POST",
+        headers: song
+          ? { "x-api-key": key, "content-type": "application/json" }
+          : { "x-api-key": key },
+        ...(song
+          ? { body: JSON.stringify({ track, about: "song", ...named }) }
+          : {}),
+        redirect: "error",
+        credentials: "omit",
+        signal: AbortSignal.timeout(5000),
+      });
+    // The API answers every POST with the saved stories (MusicNerdAPI#187):
+    // 202 when research started or is running, 200 when none started.
+    let result = noSong ? await ask(true) : await ask(false);
+    // A song with nothing more to give (already researched, or just finished:
+    // 200) or one the API can't confirm (400): the artist is next, when they
+    // have no stories.
+    if (noSong && (result.status === 200 || result.status === 400)) {
+      if (!noArtist) return reply(200, "covered");
+      result = await ask(false);
+    }
+    // Nothing was started: a run just finished, or the day's allowance is used.
+    if (result.status === 200) return reply(200, "covered");
     if (result.status !== 202) {
       console.warn("Stories rejected Generate", environment, result.status);
       return reply(503);
     }
-    const { status, jobId, alreadyRunning } = await result.json();
+    const started = await result.json();
     if (
-      status !== "ok" || typeof jobId !== "string" || !uuid.test(jobId) ||
-      typeof alreadyRunning !== "boolean"
+      started?.status !== "ok" || started.artistId !== id ||
+      typeof started.generating !== "boolean"
     ) return reply(503);
-    if (alreadyRunning) return reply(200, "busy");
-    waitUntil(runStoryPhases(origin, id, jobId, send));
+    waitUntil(runStoryPhases(origin, id, send));
     return reply(202, "queued");
   } catch {
     return reply(503);

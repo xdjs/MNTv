@@ -17,10 +17,10 @@ export async function requestArtistCoverage(artistId: string, signal: AbortSigna
   // Both clients establish their TV session during onboarding.
   const { data: { session } } = await supabase.auth.getSession();
   if (switched() || !session?.user?.id || signal.aborted) return "disabled";
-  // The song being played, by its title and its Spotify track. The relay researches the
+  // The song being played, by its title and its Spotify track or its recording's ISRC. The relay researches the
   // artist first; an artist with stories and none about this song gets the song researched.
   const title = about?.track.trim();
-  const song = title && title.length <= 200 && /^[A-Za-z0-9]{22}$/.test(about!.song)
+  const song = title && title.length <= 200 && /^(?:[A-Za-z0-9]{22}|[A-Z]{2}[A-Z0-9]{3}\d{7})$/.test(about!.song)
     ? { track: title, song: about!.song } : {};
   const body = { artistId, environment, ...song };
   const result = await supabase.functions.invoke("artist-coverage", { body, signal });

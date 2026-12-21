@@ -10,7 +10,7 @@ describe("NativePreparing", () => {
   it("holds while the rail loads, offers Jump in after 3 seconds, and gives up at 45", () => {
     const onDone = vi.fn();
     render(<NativePreparing status="loading" onDone={onDone} />);
-    expect(screen.getByTestId("preparing")).toHaveTextContent("Tuning into your artists");
+    expect(screen.getByTestId("preparing")).toHaveTextContent("Tuning into your top artists");
     expect(screen.queryByText("Jump in")).toBeNull();
     wait(3200);
     fireEvent.click(screen.getByText("Jump in"));

@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { readAppleStorefront } from "@/lib/appleStorefront";
-import { mentions, sameLabel, type StoryRequest } from "./reader";
+import { mentions, sameLabel, type ArtistCredit, type StoryRequest } from "./reader";
 import { appleRecordingCredit, stagingTracks } from "./stagingCatalog";
+import { recordingArtists } from "./recordingArtists";
 import { spotifyRecordingArtist } from "./spotifyRecordingArtist";
 
 export interface PlayingTrack {
@@ -94,12 +95,27 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
   const isrc = "isrc" in item ? item.isrc : undefined;
   // A reviewed binding is for one artist's own recording, never a shared credit.
   const reviewedCredit = apple && !("shared" in item && item.shared) ? appleRecordingCredit(id, item.id, isrc) : undefined;
-  // Any other Apple Music song: the artist credited on the same recording on Spotify.
-  const found = apple && !reviewedCredit && isrc ? await spotifyRecordingArtist(isrc, signal) : undefined;
+  // Any other Apple Music song: who made the recording, as Music Nerd knows them. Its own
+  // Apple Music links and the recording's code answer first; the same recording on Spotify
+  // is only asked when they can't say (Pete, 2026-12-21).
+  const lookup = apple && !reviewedCredit && isrc && "ids" in item;
+  let known: Awaited<ReturnType<typeof recordingArtists>>;
+  try {
+    if (lookup) known = await recordingArtists(isrc, { artists: item.ids, song: id, storefront: readAppleStorefront() }, signal);
+  } catch { /* it can't say: the recording is looked up on Spotify below */ }
   if (signal.aborted) return;
-  const song = apple ? found?.track : id;
+  const onSpotify = lookup && !known ? await spotifyRecordingArtist(isrc, signal) : undefined;
+  if (signal.aborted) return;
+  const found = known ?? (onSpotify && spotifyId.test(onSpotify.id) ? {
+    provider: "spotify" as const, id: onSpotify.id, name: onSpotify.name,
+    others: onSpotify.others?.map(other => ({ provider: "spotify" as const, ...other })),
+  } : undefined);
+  // What names the song to Music Nerd: its Spotify track, or for Apple Music the
+  // recording's own code, which needs no Spotify at all.
+  // A reviewed binding names the song the same way: its artist is known without any lookup.
+  const song = apple ? isrc : id;
   const credit = apple
-    ? reviewedCredit ?? (found && spotifyId.test(found.id) ? { provider: "spotify" as const, id: found.id, name: found.name } : undefined)
+    ? reviewedCredit ?? (found ? { provider: found.provider, id: found.id, name: found.name } : undefined)
     : { provider: "spotify" as const, id: item.id, name: item.name };
   if (!credit || !(sameLabel(credit.name, item.name) || found && names(item.name, credit.name))) return;
   // Everyone else on the song, in credit order: their stories join the first artist's.
@@ -107,7 +123,9 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
     // Apple names its shared credit in the artist line or the title ("feat. X").
     ? (found?.others ?? []).filter(other => names(item.name, other.name) || mentions(item.title, other.name))
     : credited.filter(artist => artist.id !== credit.id)
-  ).slice(0, MAX_OTHERS).map(other => ({ provider: "spotify" as const, id: other.id, name: other.name }));
+  ).slice(0, MAX_OTHERS).map((other): ArtistCredit => ({
+    provider: "provider" in other && other.provider === "deezer" ? "deezer" : "spotify", id: other.id, name: other.name,
+  }));
   // The song on Spotify goes with the request: it is what lets Music Nerd check a song
   // before researching it, and link what the song's artists share.
   const shared = { ...(others.length ? { others } : {}), ...(song ? { song } : {}) };

@@ -9,7 +9,7 @@ import { storiesApi } from "./environment";
  */
 export async function linkSongStories(artistId: string, song: string, signal: AbortSignal): Promise<void> {
   const { environment } = storiesApi();
-  if (signal.aborted || !/^[A-Za-z0-9]{22}$/.test(song)) return;
+  if (signal.aborted || !/^(?:[A-Za-z0-9]{22}|[A-Z]{2}[A-Z0-9]{3}\d{7})$/.test(song)) return;
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.user?.id || signal.aborted || storiesApi().environment !== environment) return;
   await supabase.functions.invoke("artist-coverage", { body: { artistId, environment, song, link: true }, signal })

@@ -1,14 +1,19 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { playbackRequest } from "./playback";
+import { recordingArtists } from "./recordingArtists";
 import { spotifyRecordingArtist } from "./spotifyRecordingArtist";
 
 vi.mock("@/hooks/useAppleMusicToken", () => ({ fetchAppleDeveloperToken: async () => "test" }));
 vi.mock("@/lib/appleStorefront", () => ({ readAppleStorefront: () => "us" }));
 vi.mock("./spotifyRecordingArtist", () => ({ spotifyRecordingArtist: vi.fn() }));
+vi.mock("./recordingArtists", () => ({ recordingArtists: vi.fn() }));
 const lookup = vi.mocked(spotifyRecordingArtist);
+// Music Nerd's own answer. Unset, it can't say, and the recording is looked up on Spotify.
+const known = vi.mocked(recordingArtists);
 afterEach(() => {
   vi.unstubAllGlobals();
   lookup.mockReset();
+  known.mockReset();
 });
 
 const song = {
@@ -28,8 +33,10 @@ const resolve = (record: typeof song) => {
 it("binds the reviewed Apple recording to its verified artist without trusting similar names", async () => {
   expect(await resolve(song)).toEqual({
     credit: { name: "LATASHÁ", provider: "spotify", id: "2lW1SPnxy7JqGV84TcSINi" },
-    track: "Gogo Wyne", album: "Gogo Wyne - Single",
+    // The recording's code goes along, so the song can be checked and researched.
+    track: "Gogo Wyne", album: "Gogo Wyne - Single", song: "USA2P2020314",
   });
+  expect(known).not.toHaveBeenCalled();
   expect(await resolve({ ...song, id: "1753189853" })).toBeUndefined();
   expect(await resolve({ ...song, attributes: { ...song.attributes, isrc: "OTHER" } })).toBeUndefined();
   expect(await resolve({ ...song, attributes: { ...song.attributes, artistName: "LATASHA" } })).toBeUndefined();
@@ -47,9 +54,43 @@ it("matches any Apple Music song to the one Spotify artist credited on the same 
   lookup.mockResolvedValue({ id: "336vr2M3Va0FjyvB55lJEd", name: "D'Angelo" });
   expect(await resolve(untitled)).toEqual({
     credit: { name: "D'Angelo", provider: "spotify", id: "336vr2M3Va0FjyvB55lJEd" },
-    track: "Untitled (How Does It Feel)", album: "Voodoo",
+    track: "Untitled (How Does It Feel)", album: "Voodoo", song: "USVI20000529",
   });
   expect(lookup).toHaveBeenCalledWith("USVI20000529", expect.any(AbortSignal));
+});
+
+it("asks Music Nerd who made an Apple Music recording first, and never Spotify when it knows", async () => {
+  known.mockResolvedValue({ provider: "deezer", id: "1234", name: "D'Angelo" });
+  expect(await resolve(untitled)).toEqual({
+    credit: { name: "D'Angelo", provider: "deezer", id: "1234" },
+    // The recording's own code names the song: no Spotify track is needed.
+    track: "Untitled (How Does It Feel)", album: "Voodoo", song: "USVI20000529",
+  });
+  expect(known).toHaveBeenCalledWith("USVI20000529",
+    { artists: ["92091"], song: "1440756421", storefront: "us" }, expect.any(AbortSignal));
+  expect(lookup).not.toHaveBeenCalled();
+  // Its answer is still checked against the name Apple Music shows.
+  known.mockResolvedValue({ provider: "deezer", id: "1234", name: "Another Artist" });
+  expect(await resolve(untitled)).toBeUndefined();
+  // It can't say, or the request fails: the same recording on Spotify is asked.
+  lookup.mockResolvedValue({ id: "336vr2M3Va0FjyvB55lJEd", name: "D'Angelo" });
+  known.mockRejectedValue(new Error("offline"));
+  expect((await resolve(untitled))?.credit).toEqual({ name: "D'Angelo", provider: "spotify", id: "336vr2M3Va0FjyvB55lJEd" });
+});
+
+it("carries the other artists Music Nerd knows on the recording, only those Apple also names", async () => {
+  const shared = {
+    id: "1700000003", type: "songs",
+    attributes: { name: "Before You Know It", artistName: "Kygo & Ava Max", albumName: "Single - Single", isrc: "QZES72300003" },
+    relationships: { artists: { data: [{ id: "1500000003", type: "artists" }, { id: "1500000004", type: "artists" }] } },
+  };
+  known.mockResolvedValue({ provider: "deezer", id: "11", name: "Kygo", others: [
+    { provider: "deezer", id: "22", name: "Ava Max" }, { provider: "spotify", id: "s".repeat(22), name: "Someone Unnamed" },
+  ] });
+  expect(await resolve(shared)).toEqual({
+    credit: { provider: "deezer", id: "11", name: "Kygo" }, track: "Before You Know It", album: "Single",
+    others: [{ provider: "deezer", id: "22", name: "Ava Max" }], song: "QZES72300003",
+  });
 });
 
 it("drops Apple's single and EP suffix from the album it asks stories for", async () => {
@@ -78,7 +119,9 @@ it("matches a song credited to an artist and their band to the artist", async ()
   };
   const prince = { id: "5a2EaR3hamoenG9rDuVn8j", name: "Prince" };
   lookup.mockResolvedValue(prince);
-  expect(await resolve(kiss)).toEqual({ credit: { provider: "spotify", ...prince }, track: "Kiss", album: "Parade" });
+  expect(await resolve(kiss)).toEqual({
+    credit: { provider: "spotify", ...prince }, track: "Kiss", album: "Parade", song: "USWB19901576",
+  });
   for (const artistName of ["Prince, The Revolution", "Prince feat. Sheila E.", "Prince and The New Power Generation",
     "The Revolution & Prince", "Sheila E. x Prince", "Sheila E., Prince & The Revolution"]) {
     expect((await resolve({ ...kiss, attributes: { ...kiss.attributes, artistName } }))?.credit.id).toBe(prince.id);
@@ -101,7 +144,7 @@ it("matches a shared Apple song opened from one of its artists' pages", async ()
     return playbackRequest({ uri: "apple:song:" + shared.id, title: "Better", album: "Better - Single", artist, artistId },
       new AbortController().signal, async () => null);
   };
-  const expected = { credit: { provider: "spotify", ...first }, track: "Better", album: "Better" };
+  const expected = { credit: { provider: "spotify", ...first }, track: "Better", album: "Better", song: "QZES72300001" };
   expect(await read("Pete Rango", "1500000002")).toEqual(expected);
   expect(await read("Ty Symph")).toEqual(expected);
   expect(await read("Pete")).toBeUndefined();
@@ -120,11 +163,11 @@ it("carries the other artists Spotify credits on an Apple Music song, only those
   lookup.mockResolvedValue({ ...kygo, track: "t".repeat(22), others: [ava, guest, stranger] });
   expect(await resolve(shared)).toEqual({
     credit: { provider: "spotify", ...kygo }, track: shared.attributes.name, album: "Single",
-    others: [{ provider: "spotify", ...ava }, { provider: "spotify", ...guest }], song: "t".repeat(22),
+    others: [{ provider: "spotify", ...ava }, { provider: "spotify", ...guest }], song: "QZES72300002",
   });
   // One artist: nobody to share with. The song still goes, so it can be checked and researched.
   lookup.mockResolvedValue({ ...kygo, track: "t".repeat(22) });
   const solo = await resolve({ ...shared, attributes: { ...shared.attributes, artistName: "Kygo" } });
   expect(solo).not.toHaveProperty("others");
-  expect(solo?.song).toBe("t".repeat(22));
+  expect(solo?.song).toBe("QZES72300002");
 });

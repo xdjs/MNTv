@@ -3,6 +3,7 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
+import { noteBrowsedPath } from "@/lib/native/applePlayFollow";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { AnimatePresence } from "framer-motion";
 import Companion from "./pages/Companion";
@@ -46,6 +47,7 @@ const queryClient = new QueryClient();
 function ScrollToTop() {
   const { pathname } = useLocation();
   useEffect(() => {
+    noteBrowsedPath(pathname);
     // Don't scroll to top for track-to-track navigation within Listen
     if (pathname.startsWith("/listen/")) return;
     window.scrollTo(0, 0);

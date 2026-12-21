@@ -8,6 +8,7 @@
 //
 // Never pauses the listener's music on its own: stop() is a no-op, and
 // Apple Music continues its own queue.
+import { appleFollow } from "@/lib/native/applePlayFollow";
 import type { PluginListenerHandle } from "@capacitor/core";
 import type { PlaybackEngine, PlaybackState } from "./types";
 import { isNativeSong } from "@/lib/native/isNativeSong";
@@ -75,7 +76,7 @@ export class AppleNativePlaybackEngine implements PlaybackEngine {
     if (status.status !== "authorized") { this.opts.onCannotPlay?.("permission"); return; }
     if (!status.canPlay) { this.opts.onCannotPlay?.("subscription"); return; }
     try {
-      await AppleMusic.play({ uri: trackUri });
+      await AppleMusic.play({ uri: trackUri, then: appleFollow() });
     } catch (err) {
       this.opts.onError?.(err instanceof Error ? err.message : "Apple Music couldn't play this song.");
     }

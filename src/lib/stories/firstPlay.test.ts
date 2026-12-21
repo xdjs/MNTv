@@ -171,3 +171,33 @@ it("keeps a first story on screen when the rest never arrive", async () => {
   expect(display).toHaveBeenCalledTimes(1);
   expect(display.mock.calls[0][0]?.stories).toHaveLength(1);
 });
+
+it("researches the song first, then asks again for the artist when the song's job ends", async () => {
+  const song = "USEE10900606";
+  const track = { ...story, id: "22222222-aaaa-4000-8000-222222222222", kind: "track" };
+  const withSong = (generating: boolean, artist: unknown[] = []) => Response.json({
+    status: "ok", artistId, generating, stories: { artist, album: [], track: [track] }, support: { kind: "support" },
+  });
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ artists: [
+    { id: artistId, spotify: credit.id, name: credit.name, isExternalOnly: false },
+  ] }));
+  // Empty, then the song's story with its job done, then the artist's job running and done.
+  [page(false), withSong(false), withSong(true), withSong(false, [story])].forEach(r => fetch.mockResolvedValueOnce(r));
+  vi.stubGlobal("fetch", fetch);
+  const feed = await readStories({ ...request, song }, controller.signal);
+  expect(feed.gap?.about).toEqual({ track: "The Song", song });
+  const display = vi.fn<(value: StoryFeed | null) => void>();
+  // The song's job, the artist's job, then nothing more is owed.
+  const queue = vi.fn().mockResolvedValueOnce("queued").mockResolvedValueOnce("queued").mockResolvedValue("covered");
+  const done = followEmptyFeed(feed, controller.signal, display, new Set(), queue);
+  await vi.runAllTimersAsync();
+  await done;
+  // Every ask names the song: the relay decides what is still owed.
+  expect(queue).toHaveBeenCalledTimes(3);
+  for (const call of queue.mock.calls) expect(call[2]).toEqual({ track: "The Song", song });
+  const last = display.mock.calls.at(-1)?.[0];
+  expect(last?.generating).toBe(false);
+  expect(last?.stories.map(s => s.kind)).toEqual(["track", "artist"]);
+});

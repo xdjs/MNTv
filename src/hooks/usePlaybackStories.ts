@@ -93,7 +93,8 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
         id: "stories:" + story.id, sourceId: story.id, trackId,
         kind: story.kind === "album" ? "context" : story.kind,
         // On a song with several artists, each card says whose story it is.
-        ...(story.song ? { kindLabel: "The song" } : story.together ? { kindLabel: "Together" }
+        ...(story.ofAlbum ? { kindLabel: "The album" } : story.song ? { kindLabel: "The song" }
+          : story.together ? { kindLabel: "Together" }
           : story.about ? { kindLabel: "The artist · " + story.about } : {}),
         headline: story.headline, text: story.text, imageUrl: story.imageUrl,
         timestampSec: makeTimestamp(index, items.length, 300), durationMs: 7000,
