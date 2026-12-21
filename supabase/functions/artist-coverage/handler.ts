@@ -13,12 +13,12 @@ const headers = {
 
 // Start the job now. Staging has no scheduler, and production's runs once a
 // minute, which left a listener waiting a minute for nothing. Each call
-// claims at most one Stories phase for this artist. Only the listener that
-// queued a new job may drive it. Never retry a lost or unsuccessful response.
+// claims at most one Stories phase for this artist, and a worker that already
+// holds the job turns a second caller away. Never retry a lost or unsuccessful
+// response.
 async function runStoryPhases(
   origin: string,
   artistId: string,
-  jobId: string,
   send: typeof fetch,
 ) {
   try {
@@ -43,7 +43,7 @@ async function runStoryPhases(
       if (
         result?.status !== "ok" || result.ran !== true ||
         result.kind !== "stories_generate" || result.artistId !== artistId ||
-        result.jobId !== jobId || typeof result.done !== "boolean" ||
+        typeof result.done !== "boolean" ||
         result.waiting || typeof result.progress !== "string" ||
         !result.progress.trim() ||
         result.progress.startsWith("failed:")
@@ -196,25 +196,28 @@ export async function coverage(
         credentials: "omit",
         signal: AbortSignal.timeout(5000),
       });
+    // The API answers every POST with the saved stories (MusicNerdAPI#187):
+    // 202 when research started or is running, 200 when none started.
     let result = noSong ? await ask(true) : await ask(false);
-    // A song already researched (409), or one the API can't confirm (400),
-    // has nothing more to give: the artist is next, when they have no stories.
-    if (noSong && (result.status === 409 || result.status === 400)) {
+    // A song with nothing more to give (already researched, or just finished:
+    // 200) or one the API can't confirm (400): the artist is next, when they
+    // have no stories.
+    if (noSong && (result.status === 200 || result.status === 400)) {
       if (!noArtist) return reply(200, "covered");
       result = await ask(false);
     }
-    if (result.status === 429) return reply(200, "limited");
+    // Nothing was started: a run just finished, or the day's allowance is used.
+    if (result.status === 200) return reply(200, "covered");
     if (result.status !== 202) {
       console.warn("Stories rejected Generate", environment, result.status);
       return reply(503);
     }
-    const { status, jobId, alreadyRunning } = await result.json();
+    const started = await result.json();
     if (
-      status !== "ok" || typeof jobId !== "string" || !uuid.test(jobId) ||
-      typeof alreadyRunning !== "boolean"
+      started?.status !== "ok" || started.artistId !== id ||
+      typeof started.generating !== "boolean"
     ) return reply(503);
-    if (alreadyRunning) return reply(200, "busy");
-    waitUntil(runStoryPhases(origin, id, jobId, send));
+    waitUntil(runStoryPhases(origin, id, send));
     return reply(202, "queued");
   } catch {
     return reply(503);

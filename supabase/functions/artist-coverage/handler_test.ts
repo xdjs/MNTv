@@ -67,12 +67,17 @@ async function run(
   };
 }
 
+// MusicNerdAPI#187: a POST answers with the saved stories; 202 when research
+// started or is running, 200 when none started.
+const started = () =>
+  Response.json({ status: "ok", artistId, generating: true }, { status: 202 });
+
 Deno.test("an empty artist uses the existing Generate request once, without the TV credential or a song target", async () => {
-  for (const alreadyRunning of [false, true]) {
+  {
     const { requests, credentials, data, tasks } = await run([
       Response.json(session),
       Response.json(empty),
-      Response.json({ status: "ok", jobId, alreadyRunning }, { status: 202 }),
+      started(),
       Response.json(slice),
       Response.json({ ...slice, done: true }),
     ]);
@@ -90,22 +95,20 @@ Deno.test("an empty artist uses the existing Generate request once, without the 
       ) throw Error("Unsafe worker request");
     }
     if (
-      tasks !== (alreadyRunning ? 0 : 1) ||
-      requests.length !== (alreadyRunning ? 3 : 5) ||
+      tasks !== 1 || requests.length !== 5 ||
       auth.url !== "https://auth.example.org/auth/v1/user" ||
       auth.headers.get("authorization") !== "Bearer test" ||
       auth.headers.has("x-api-key") ||
       read.url !== path || read.method !== "GET" ||
       read.headers.has("x-api-key") ||
       post.url !== path || post.method !== "POST" || post.body !== null ||
-      post.headers.get("x-api-key") !== "test-key" || [read, post].some((r) =>
+      post.headers.get("x-api-key") !== "test-key" ||
+      [read, post].some((r) =>
         r.headers.has("authorization") || r.headers.has("cookie")
       ) ||
-      requests.some((r) =>
-        r.redirect !== "error"
-      ) ||
+      requests.some((r) => r.redirect !== "error") ||
       JSON.stringify(data) !==
-        JSON.stringify({ outcome: alreadyRunning ? "busy" : "queued" })
+        JSON.stringify({ outcome: "queued" })
     ) throw Error("Unexpected request or response");
   }
 });
@@ -177,9 +180,7 @@ Deno.test("a production request goes to the production API with its own key and 
     [
       Response.json(session),
       Response.json(empty),
-      Response.json({ status: "ok", jobId, alreadyRunning: false }, {
-        status: 202,
-      }),
+      started(),
       Response.json(slice),
       Response.json({ ...slice, done: true }),
     ],
@@ -251,9 +252,13 @@ Deno.test("no retries or job identifiers on upstream failures, unexpected respon
   for (
     const response of [
       new Response(null, { status: 401 }),
-      Response.json({ jobId }, { status: 202 }),
-      Response.json({ status: "ok", jobId, alreadyRunning: false }),
       new Response(null, { status: 429 }),
+      Response.json({ generating: true }, { status: 202 }),
+      Response.json({ status: "ok", artistId: jobId, generating: true }, {
+        status: 202,
+      }),
+      // Nothing was started: a run just finished, or the day's allowance is used.
+      Response.json({ status: "ok", artistId, generating: false }),
     ]
   ) {
     const result = await run([
@@ -262,8 +267,8 @@ Deno.test("no retries or job identifiers on upstream failures, unexpected respon
       response,
     ]);
     if (
-      result.requests.length !== 3 || (response.status === 429
-        ? result.data.outcome !== "limited"
+      result.requests.length !== 3 || (response.status === 200
+        ? result.data.outcome !== "covered" || result.tasks !== 0
         : result.status !== 503) ||
       "jobId" in result.data
     ) {
@@ -278,7 +283,6 @@ Deno.test("never advances twice after completion, contention, bad IDs, waiting o
       Response.json({ ...slice, done: true }),
       Response.json({ status: "ok", ran: false }),
       Response.json({ ...slice, waiting: true }),
-      Response.json({ ...slice, jobId: artistId }),
       Response.json({ ...slice, artistId: jobId }),
       Response.json({ ...slice, kind: "source_extract" }),
       Response.json({ ...slice, progress: "failed: write" }),
@@ -291,9 +295,7 @@ Deno.test("never advances twice after completion, contention, bad IDs, waiting o
     const result = await run([
       Response.json(session),
       Response.json(empty),
-      Response.json({ status: "ok", jobId, alreadyRunning: false }, {
-        status: 202,
-      }),
+      started(),
       response,
     ]);
     if (
@@ -314,9 +316,7 @@ Deno.test("acknowledges before worker completion and cannot loop if both phases 
   const responses = [
     Response.json(session),
     Response.json(empty),
-    Response.json({ status: "ok", jobId, alreadyRunning: false }, {
-      status: 202,
-    }),
+    started(),
     pending.promise,
     Response.json(slice),
   ];
@@ -400,11 +400,10 @@ Deno.test("a story linked from another artist never counts as this artist's cove
   const { data } = await run([
     Response.json(session),
     Response.json(linkedOnly),
-    Response.json({ status: "ok", jobId, alreadyRunning: true }, {
-      status: 202,
-    }),
+    started(),
+    Response.json({ ...slice, done: true }),
   ]);
-  if (data.outcome !== "busy") throw Error("A linked story hid the gap");
+  if (data.outcome !== "queued") throw Error("A linked story hid the gap");
   // Their own artist story still covers them, and a malformed linked row fails closed.
   const own = structuredClone(linkedOnly);
   delete (own.stories.artist[0] as { linked?: boolean }).linked;
@@ -435,9 +434,7 @@ Deno.test("an artist with stories and none about the song gets the song research
   const queued = await run([
     Response.json(session),
     Response.json(withArtist),
-    Response.json({ status: "ok", jobId, alreadyRunning: false }, {
-      status: 202,
-    }),
+    started(),
     Response.json({ ...slice, done: true }),
   ], { artistId, track, song });
   const [, read, post] = queued.requests;
@@ -464,7 +461,7 @@ Deno.test("an artist with stories and none about the song gets the song research
   const researched = await run([
     Response.json(session),
     Response.json(withArtist),
-    new Response(null, { status: 409 }),
+    Response.json({ status: "ok", artistId, generating: false }),
   ], { artistId, track, song });
   if (
     told.data.outcome !== "covered" || told.requests.length !== 2 ||
@@ -475,9 +472,7 @@ Deno.test("an artist with stories and none about the song gets the song research
   const songFirst = await run([
     Response.json(session),
     Response.json(empty),
-    Response.json({ status: "ok", jobId, alreadyRunning: false }, {
-      status: 202,
-    }),
+    started(),
     Response.json({ ...slice, done: true }),
   ], { artistId, track, song });
   if (
@@ -488,14 +483,14 @@ Deno.test("an artist with stories and none about the song gets the song research
 
   // A song with nothing to research (already researched, or one the API can't
   // confirm) goes on to the artist in the same request: the usual one, no body.
-  for (const refusal of [409, 400]) {
+  for (const refusal of [200, 400]) {
     const thenArtist = await run([
       Response.json(session),
       Response.json(empty),
-      new Response(null, { status: refusal }),
-      Response.json({ status: "ok", jobId, alreadyRunning: false }, {
-        status: 202,
-      }),
+      refusal === 200
+        ? Response.json({ status: "ok", artistId, generating: false })
+        : new Response(null, { status: refusal }),
+      started(),
       Response.json({ ...slice, done: true }),
     ], { artistId, track, song });
     if (
@@ -515,7 +510,8 @@ Deno.test("an artist with stories and none about the song gets the song research
     nothingMore.data.outcome !== "covered" || nothingMore.requests.length !== 3
   ) throw Error("An artist with stories was researched again");
 
-  // A job already running, and the day's limit, are reported as they are for an artist.
+  // A job already running is reported as it is for an artist. The day's limit
+  // now answers 200 with the stories, like any request that starts nothing.
   const busy = await run([
     Response.json(session),
     Response.json({ ...withArtist, generating: true }),
@@ -523,9 +519,9 @@ Deno.test("an artist with stories and none about the song gets the song research
   const limited = await run([
     Response.json(session),
     Response.json(withArtist),
-    new Response(null, { status: 429 }),
+    Response.json({ status: "ok", artistId, generating: false }),
   ], { artistId, track, song });
-  if (busy.data.outcome !== "busy" || limited.data.outcome !== "limited") {
+  if (busy.data.outcome !== "busy" || limited.data.outcome !== "covered") {
     throw Error("Unexpected outcome");
   }
 });
