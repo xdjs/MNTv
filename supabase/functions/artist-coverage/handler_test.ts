@@ -116,12 +116,20 @@ Deno.test("rejects caller-selected origins, extra targets, missing activation an
       null,
       {},
       { artistId: "../x" },
-      { artistId, track: "" },
-      { artistId, track: 5 },
-      { artistId, track: "x".repeat(201) },
-      { artistId, track: "Song\nInjected" },
-      { artistId, track: "Song", album: "Album" },
-      { artistId, track: "Song", about: "song" },
+      { artistId, track: "Song" },
+      { artistId, track: "", song: "4iV5W9uYEdYUVa79Axb7Rh" },
+      { artistId, track: 5, song: "4iV5W9uYEdYUVa79Axb7Rh" },
+      { artistId, track: "x".repeat(201), song: "4iV5W9uYEdYUVa79Axb7Rh" },
+      { artistId, track: "Song\nInjected", song: "4iV5W9uYEdYUVa79Axb7Rh" },
+      { artistId, track: "Song", song: "not a track" },
+      { artistId, track: "Song", song: "4iV5W9uYEdYUVa79Axb7Rh", album: "A" },
+      {
+        artistId,
+        track: "Song",
+        song: "4iV5W9uYEdYUVa79Axb7Rh",
+        about: "song",
+      },
+      { artistId, track: "Song", song: "4iV5W9uYEdYUVa79Axb7Rh", link: true },
       { artistId, origin: stage },
       { artistId, environment: "preview" },
       { artistId, environment: stage },
@@ -413,6 +421,7 @@ Deno.test("a story linked from another artist never counts as this artist's cove
 
 Deno.test("an artist with stories and none about the song gets the song researched, once", async () => {
   const track = "Remind Me to Forget";
+  const song = "4iV5W9uYEdYUVa79Axb7Rh";
   const own = {
     kind: "artist",
     id: jobId,
@@ -430,14 +439,14 @@ Deno.test("an artist with stories and none about the song gets the song research
       status: 202,
     }),
     Response.json({ ...slice, done: true }),
-  ], { artistId, track });
+  ], { artistId, track, song });
   const [, read, post] = queued.requests;
   if (
     queued.data.outcome !== "queued" || queued.tasks !== 1 ||
     read.url !== path + "?track=Remind%20Me%20to%20Forget" ||
     post.url !== path || post.method !== "POST" ||
     post.headers.get("x-api-key") !== "test-key" ||
-    await post.text() !== JSON.stringify({ track, about: "song" })
+    await post.text() !== JSON.stringify({ track, about: "song", song })
   ) throw Error("Unexpected song request");
 
   // Already has a story about the song, or already researched: nothing more to do.
@@ -451,12 +460,12 @@ Deno.test("an artist with stories and none about the song gets the song research
         artist: [own],
       },
     }),
-  ], { artistId, track });
+  ], { artistId, track, song });
   const researched = await run([
     Response.json(session),
     Response.json(withArtist),
     new Response(null, { status: 409 }),
-  ], { artistId, track });
+  ], { artistId, track, song });
   if (
     told.data.outcome !== "covered" || told.requests.length !== 2 ||
     researched.data.outcome !== "covered" || researched.tasks !== 0
@@ -469,7 +478,7 @@ Deno.test("an artist with stories and none about the song gets the song research
     Response.json({ status: "ok", jobId, alreadyRunning: true }, {
       status: 202,
     }),
-  ], { artistId, track });
+  ], { artistId, track, song });
   if (
     artistFirst.data.outcome !== "busy" ||
     artistFirst.requests[2].body !== null
@@ -479,12 +488,12 @@ Deno.test("an artist with stories and none about the song gets the song research
   const busy = await run([
     Response.json(session),
     Response.json({ ...withArtist, generating: true }),
-  ], { artistId, track });
+  ], { artistId, track, song });
   const limited = await run([
     Response.json(session),
     Response.json(withArtist),
     new Response(null, { status: 429 }),
-  ], { artistId, track });
+  ], { artistId, track, song });
   if (busy.data.outcome !== "busy" || limited.data.outcome !== "limited") {
     throw Error("Unexpected outcome");
   }

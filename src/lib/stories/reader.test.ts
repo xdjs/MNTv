@@ -135,14 +135,18 @@ describe("public Stories reader", () => {
   it("says a song is owed its own stories when the artist has stories and the song has none", async () => {
     const own = { ...story, id: "bbbbbbbb-0000-4000-8000-000000000005", headline: "The Band toured Europe" };
     serve({ artist: [own] });
-    const feed = await readStories(request, signal);
-    expect(feed.songGap).toMatchObject({ artistId: id, title: "Song & Dance" });
+    const song = "t".repeat(22);
+    const feed = await readStories({ ...request, song }, signal);
+    expect(feed.songGap).toMatchObject({ artistId: id, title: "Song & Dance", song });
     expect(feed.gap).toBeUndefined();
+    // Without the song on Spotify there is nothing to check a title against: nothing is asked.
+    serve({ artist: [own] });
+    expect((await readStories(request, signal)).songGap).toBeUndefined();
     // No song is asked about without one, and an artist with nothing is researched first.
     serve({ artist: [own] });
-    expect((await readStories({ credit: request.credit }, signal)).songGap).toBeUndefined();
+    expect((await readStories({ credit: request.credit, song }, signal)).songGap).toBeUndefined();
     serve({ artist: [] });
-    const empty = await readStories(request, signal);
+    const empty = await readStories({ ...request, song }, signal);
     expect(empty.songGap).toBeUndefined();
     expect(empty.gap).toBeDefined();
   });

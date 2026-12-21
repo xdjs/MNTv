@@ -82,17 +82,19 @@ export async function coverage(
   // caller says who is on a song. It never reads the feed or asks for research.
   const linking = input?.link === true;
   const song = input?.song;
-  // The title of the song being played. An artist with stories but none
-  // about this song gets the song researched (Pete, 2026-12-21).
+  // The title of the song being played, with its Spotify track ID. An artist
+  // with stories but none about this song gets the song researched (Pete,
+  // 2026-12-21). The API checks the title against Spotify's record of that
+  // track and that the artist is on it, so no made-up title is researched.
   const track = input?.track;
+  const validSong = typeof song === "string" && /^[A-Za-z0-9]{22}$/.test(song);
   if (
     typeof id !== "string" || !uuid.test(id) ||
     !Object.hasOwn(origins, environment) ||
-    (linking
-      ? typeof song !== "string" || !/^[A-Za-z0-9]{22}$/.test(song)
-      : song !== undefined || input?.link !== undefined) ||
+    (linking ? !validSong || track !== undefined : input?.link !== undefined ||
+      (song !== undefined) !== (track !== undefined)) ||
     (track !== undefined &&
-      (linking || typeof track !== "string" || !track.trim() ||
+      (!validSong || typeof track !== "string" || !track.trim() ||
         track.length > 200 || /[\u0000-\u001f]/.test(track))) ||
     Object.keys(input).some((k) =>
       k !== "artistId" && k !== "environment" && k !== "song" &&
@@ -179,7 +181,9 @@ export async function coverage(
       headers: noSong
         ? { "x-api-key": key, "content-type": "application/json" }
         : { "x-api-key": key },
-      ...(noSong ? { body: JSON.stringify({ track, about: "song" }) } : {}),
+      ...(noSong
+        ? { body: JSON.stringify({ track, about: "song", song }) }
+        : {}),
       redirect: "error",
       credentials: "omit",
       signal: AbortSignal.timeout(5000),

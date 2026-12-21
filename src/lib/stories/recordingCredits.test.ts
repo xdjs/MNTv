@@ -122,9 +122,9 @@ it("carries the other artists Spotify credits on an Apple Music song, only those
     credit: { provider: "spotify", ...kygo }, track: shared.attributes.name, album: "Single",
     others: [{ provider: "spotify", ...ava }, { provider: "spotify", ...guest }], song: "t".repeat(22),
   });
-  // One artist: nothing to share, and no song is sent.
+  // One artist: nobody to share with. The song still goes, so it can be checked and researched.
   lookup.mockResolvedValue({ ...kygo, track: "t".repeat(22) });
   const solo = await resolve({ ...shared, attributes: { ...shared.attributes, artistName: "Kygo" } });
   expect(solo).not.toHaveProperty("others");
-  expect(solo).not.toHaveProperty("song");
+  expect(solo?.song).toBe("t".repeat(22));
 });

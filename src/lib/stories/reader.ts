@@ -73,7 +73,7 @@ export type StoryFeed = {
    *  artists with no stories of their own yet, and how to read all of it again. */
   shared?: { song?: string; artistId: string; uncovered: string[]; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
   /** The artist has stories, and none about the song being played. */
-  songGap?: { artistId: string; title: string; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
+  songGap?: { artistId: string; title: string; song: string; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
 };
 const empty: StoryFeed = { stories: [], generating: false };
 
@@ -161,7 +161,7 @@ export async function readStories(request: StoryRequest, signal: AbortSignal): P
   }))).filter(other => !!other).filter((other, at, all) => all.findIndex(o => o.artistId === other.artistId) === at);
   if (signal.aborted) return empty;
   return readPage(api, path, artistId, query, signal,
-    others.length ? { name: request.credit.name, others, song: request.song } : undefined);
+    others.length ? { name: request.credit.name, others, song: request.song } : undefined, request.song);
 }
 
 type Shared = { name: string; others: { artistId: string; name: string }[]; song?: string };
@@ -254,7 +254,7 @@ async function shareFeed(api: StoriesApi, lead: PublishedStory[], all: Published
 }
 
 async function readPage(api: StoriesApi, path: string, artistId: string, query: URLSearchParams,
-  signal: AbortSignal, shared?: Shared): Promise<StoryFeed> {
+  signal: AbortSignal, shared?: Shared, songId?: string): Promise<StoryFeed> {
   const data = result.parse(await get(api, path, signal));
   if (data.artistId !== artistId) throw new Error("Unexpected Stories artist");
   // The default response keeps support outside the editorial lists. Never
@@ -274,7 +274,7 @@ async function readPage(api: StoriesApi, path: string, artistId: string, query: 
     // 2026-12-21). A recommendation is only the fallback when there is nothing else.
     if (kind === "artist" && stories.length) break;
   }
-  const refresh = (next: AbortSignal) => readPage(api, path, artistId, query, next, shared);
+  const refresh = (next: AbortSignal) => readPage(api, path, artistId, query, next, shared, songId);
   // The artist's stories that name this song come first: they are what we know about it.
   const title = songTitle(query.get("track"));
   // A discovery can be the fallback while idle. While waiting for a story,
@@ -286,8 +286,9 @@ async function readPage(api: StoriesApi, path: string, artistId: string, query: 
   };
   // An artist with stories and none researched for this song: the song is owed its own.
   const track = query.get("track");
-  if (track && !gap && stories.length && !stories.some(story => story.kind === "track")) {
-    feed.songGap = { artistId, title: track, refresh };
+  // Only a song known on Spotify can be asked about: Music Nerd checks the title against it.
+  if (track && songId && !gap && stories.length && !stories.some(story => story.kind === "track")) {
+    feed.songGap = { artistId, title: track, song: songId, refresh };
   }
   if (!shared || signal.aborted) return feed;
   // The song's own stories lead as they are. Every artist's own stories then take turns,

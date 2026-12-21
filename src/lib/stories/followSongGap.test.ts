@@ -7,7 +7,7 @@ const signal = new AbortController().signal;
 const story = (id: string) => ({ id }) as never;
 const feed = () => ({
   stories: [story("a1"), story("a2")], generating: false,
-  songGap: { artistId: "kygo", title: "Remind Me to Forget", refresh: vi.fn() },
+  songGap: { artistId: "kygo", title: "Remind Me to Forget", song: "t".repeat(22), refresh: vi.fn() },
 });
 let asked: Set<string>;
 beforeEach(() => { asked = new Set(); });
@@ -20,7 +20,7 @@ it("asks once for the song by its title, keeps the stories on screen, and adds t
     .mockResolvedValueOnce({ stories: [story("s1"), story("a1"), story("a2")], generating: false });
   const apply = vi.fn();
   await followSongGap(initial as never, signal, apply, asked, submit);
-  expect(submit).toHaveBeenCalledWith("kygo", expect.anything(), "Remind Me to Forget");
+  expect(submit).toHaveBeenCalledWith("kygo", expect.anything(), { track: "Remind Me to Forget", song: "t".repeat(22) });
   expect(apply.mock.calls[0][0]).toMatchObject({ generating: true, stories: [{ id: "a1" }, { id: "a2" }] });
   expect(apply.mock.calls.at(-1)?.[0].stories.map((s: { id: string }) => s.id)).toEqual(["a1", "a2", "s1"]);
   // The same song is not asked for again this session, whatever its capitals.

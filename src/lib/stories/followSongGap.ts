@@ -3,7 +3,7 @@ import type { Outcome } from "./requestArtistCoverage";
 import { withStoryDeadline } from "./withStoryDeadline";
 import { waitForStoryPoll } from "./waitForStoryPoll";
 
-type Submit = (artistId: string, signal: AbortSignal, track?: string) => Promise<Outcome>;
+type Submit = (artistId: string, signal: AbortSignal, about?: { track: string; song: string }) => Promise<Outcome>;
 
 /** The song this feed has no stories about, as a key a session asks for once. */
 export function songGapKey(feed: StoryFeed | null | undefined) {
@@ -25,7 +25,7 @@ export async function followSongGap(
   if (!gap || !submit || signal.aborted || asked.has(key)) return;
   asked.add(key);
   try {
-    const outcome = await withStoryDeadline(signal, child => submit(gap.artistId, child, gap.title)).catch(() => null);
+    const outcome = await withStoryDeadline(signal, child => submit(gap.artistId, child, { track: gap.title, song: gap.song })).catch(() => null);
     if (signal.aborted || (outcome !== "queued" && outcome !== "busy")) return;
     const shown = initial.stories.map(story => story.id);
     apply({ ...initial, generating: true });
