@@ -3,7 +3,8 @@ import { makeTimestamp } from "./useAINuggets";
 import { playbackRequest, type PlayingTrack } from "@/lib/stories/playback";
 import { storyStatus } from "@/lib/stories/storyStatus";
 import { followEmptyFeed } from "@/lib/stories/followEmptyFeed";
-import { followSharedSong } from "@/lib/stories/followSharedSong";
+import { followSharedSong, type SongMemory } from "@/lib/stories/followSharedSong";
+import { linkSongStories } from "@/lib/stories/linkSongStories";
 import { requestArtistCoverage } from "@/lib/stories/requestArtistCoverage";
 import { STAGING_STORIES, readStories, storySource, type StoryFeed } from "@/lib/stories/reader";
 import { watchStoryRead } from "@/lib/stories/watchStoryRead";
@@ -16,7 +17,10 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
   getSpotifyToken: () => Promise<string | null>, playing = false) {
   const environment = useStoriesEnvironment();
   const attempted = useRef({ staging: new Set<string>(), production: new Set<string>() });
-  const linked = useRef({ staging: new Set<string>(), production: new Set<string>() });
+  const songs = useRef({
+    staging: { songs: new Map<string, Set<string>>(), linked: new Set<string>() },
+    production: { songs: new Map<string, Set<string>>(), linked: new Set<string>() },
+  });
   // First-play research is on wherever this reader runs, for the API being
   // read. A build turns it off with VITE_AUTO_ARTIST_STORIES=false.
   const enabled = import.meta.env.VITE_AUTO_ARTIST_STORIES !== "false" &&
@@ -52,14 +56,15 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
         return { key, feed: value };
       });
       publish(feed);
-      // The song goes with each request, so the API can link what its artists share.
-      const song = feed?.shared?.song;
-      const ask = submit && ((id: string, child: AbortSignal) => submit(id, child, song));
-      // Before the first artist's own request is counted: a song researches three artists at most.
-      if (feed?.shared && signal) void followSharedSong(feed, signal, publish, asked, linked.current[environment], ask);
-      if (feed?.gap && signal) {
-        if (submit && !(feed.gap.generating ?? feed.generating) && !asked.has(feed.gap.artistId)) setStartedKey(key);
-        void followEmptyFeed(feed, signal, publish, asked, ask);
+      if (feed?.shared && signal) {
+        // A song with several artists has one follower for all of them.
+        const owed = feed.gap && !feed.gap.generating ? [feed.gap.artistId, ...feed.shared.uncovered] : feed.shared.uncovered;
+        if (submit && owed.some(id => !asked.has(id))) setStartedKey(key);
+        const memory: SongMemory = { attempted: asked, ...songs.current[environment] };
+        void followSharedSong(feed, signal, publish, memory, submit, linkSongStories);
+      } else if (feed?.gap && signal) {
+        if (submit && !feed.generating && !asked.has(feed.gap.artistId)) setStartedKey(key);
+        void followEmptyFeed(feed, signal, publish, asked, submit);
       }
     });
   }, [key, environment, getSpotifyToken, submit]);

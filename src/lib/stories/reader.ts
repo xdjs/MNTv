@@ -86,10 +86,11 @@ function get(api: StoriesApi, path: string, signal: AbortSignal): Promise<unknow
   });
 }
 
-/** A whole name inside a longer text, as in "Song (feat. Ava Max)": never "Prince" in "Princess". */
-export function mentions(text: string, name: string) {
+/** A whole name inside a longer text, as in "Song (feat. Ava Max)": never "Prince" in "Princess".
+ *  `exact` also needs its capitals, so "the future of trap" never names Future. */
+export function mentions(text: string, name: string, exact = false) {
   const escaped = name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-  return !!escaped && new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, "iu").test(text);
+  return !!escaped && new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, exact ? "u" : "iu").test(text);
 }
 
 export function sameLabel(a: string, b: string) {
@@ -129,11 +130,11 @@ export async function readStories(request: StoryRequest, signal: AbortSignal): P
     if (value && value.length <= 200 && !value.includes("\0")) query.set(key, value);
   }
   const path = "/api/artist/" + artistId + "/stories" + (query.toString() ? "?" + query : "");
-  // Everyone else on the song that Music Nerd has. One who can't be matched is left out.
+  // Everyone else on the song that Music Nerd has. One who can't be matched in time is left out.
   const others = (await Promise.all((request.others ?? []).slice(0, 5).map(async other => {
-    const id = await resolveArtist(api, other, signal).catch(() => undefined);
+    const id = await resolveArtist(api, other, briefly(signal)).catch(() => undefined);
     return id && id !== artistId ? { artistId: id, name: other.name } : undefined;
-  }))).filter(other => !!other);
+  }))).filter(other => !!other).filter((other, at, all) => all.findIndex(o => o.artistId === other.artistId) === at);
   if (signal.aborted) return empty;
   return readPage(api, path, artistId, query, signal,
     others.length ? { name: request.credit.name, others, song: request.song } : undefined);
@@ -141,11 +142,22 @@ export async function readStories(request: StoryRequest, signal: AbortSignal): P
 
 type Shared = { name: string; others: { artistId: string; name: string }[]; song?: string };
 
+/** Another artist on the song never holds up the first artist's stories for long. */
+function briefly(signal: AbortSignal) {
+  const limit = new AbortController();
+  if (signal.aborted) limit.abort();
+  else {
+    signal.addEventListener("abort", () => limit.abort(), { once: true });
+    setTimeout(() => limit.abort(), 3500);
+  }
+  return limit.signal;
+}
+
 /** One artist's own feed: their artist and discovery stories, and whether a job is running. */
 async function artistFeed(api: StoriesApi, artistId: string, signal: AbortSignal) {
   const data = result.parse(await get(api, "/api/artist/" + artistId + "/stories", signal));
   if (data.artistId !== artistId) throw new Error("Unexpected Stories artist");
-  return { generating: data.generating, rows: editorial(data.stories.artist) };
+  return { generating: data.generating, rows: editorial(data.stories.artist), failed: false };
 }
 
 const editorial = (rows: unknown[]) => rows.flatMap(raw => {
@@ -156,25 +168,37 @@ const editorial = (rows: unknown[]) => rows.flatMap(raw => {
 /**
  * A song with several artists: stories about them together lead, then each
  * artist's own stories take turns, the first-credited artist first. A story
- * is about them together when the API links it to more than one of them, or
- * when one artist's story names another by their whole name.
+ * is about them together when it is in more than one of these artists' feeds
+ * (the API links it to each), or when one artist's story names another of
+ * them by their whole name, capitals included. A story linked from an artist
+ * who is not on this song is simply one of that artist's stories.
  */
-async function shareFeed(api: StoriesApi, own: PublishedStory[], lead: PublishedStory[], all: PublishedStory[],
+async function shareFeed(api: StoriesApi, lead: PublishedStory[], all: PublishedStory[],
   shared: Shared, signal: AbortSignal) {
   const feeds = await Promise.all(shared.others.map(async other => ({
-    ...other, ...await artistFeed(api, other.artistId, signal).catch(() => ({ generating: false, rows: [] as PublishedStory[] })),
+    ...other,
+    ...await artistFeed(api, other.artistId, briefly(signal))
+      .catch(() => ({ generating: false, rows: [] as PublishedStory[], failed: true })),
   })));
   const everyone = [{ name: shared.name, rows: all }, ...feeds];
-  const together = new Map<string, PublishedStory>();
+  const feedsWith = new Map<string, number>();
   for (const artist of everyone) {
-    for (const story of artist.rows) {
-      const names = everyone.some(other => other.name !== artist.name && mentions(story.headline + "\n" + story.text, other.name));
-      if ((story.linked || names) && !together.has(story.id)) together.set(story.id, { ...story, together: true });
-    }
+    for (const id of new Set(artist.rows.map(story => story.id))) feedsWith.set(id, (feedsWith.get(id) ?? 0) + 1);
   }
-  const solo = (rows: PublishedStory[], about: string) =>
-    rows.filter(story => !story.linked && !together.has(story.id)).map(story => ({ ...story, about }));
-  const turns = [solo(own, shared.name), ...feeds.map(feed => solo(feed.rows.filter(story => story.kind === "artist"), feed.name))];
+  const led = new Set(lead.map(story => story.id));
+  const together = new Map<string, PublishedStory>();
+  everyone.forEach((artist, at) => {
+    for (const story of artist.rows) {
+      if (led.has(story.id) || together.has(story.id)) continue;
+      const names = everyone.some((other, index) => index !== at &&
+        mentions(story.headline + "\n" + story.text, other.name, true));
+      if ((feedsWith.get(story.id) ?? 0) > 1 || names) together.set(story.id, { ...story, together: true });
+    }
+  });
+  // Their artist stories only: a recommendation is a fallback, never a turn.
+  const turns = everyone.map(artist => artist.rows
+    .filter(story => story.kind === "artist" && !together.has(story.id) && !led.has(story.id))
+    .map(story => ({ ...story, about: artist.name })));
   const stories = [...lead, ...together.values()];
   const seen = new Set(stories.map(story => story.id));
   for (let turn = 0; turns.some(list => turn < list.length); turn++) {
@@ -189,8 +213,9 @@ async function shareFeed(api: StoriesApi, own: PublishedStory[], lead: Published
   return {
     stories,
     generating: feeds.some(feed => feed.generating),
-    // Only their own artist stories count: a linked one is the other artist's research.
-    uncovered: feeds.filter(feed => !feed.rows.some(story => story.kind === "artist" && !story.linked))
+    // Only their own artist stories count: a linked one is another artist's research.
+    // A feed that couldn't be read is unknown, not empty.
+    uncovered: feeds.filter(feed => !feed.failed && !feed.rows.some(story => story.kind === "artist" && !story.linked))
       .map(feed => feed.artistId),
   };
 }
@@ -223,10 +248,10 @@ async function readPage(api: StoriesApi, path: string, artistId: string, query: 
     gap: gap ? { artistId, generating: data.generating, refresh } : undefined,
   };
   if (!shared || signal.aborted) return feed;
-  // The song's own stories lead as they are. The first artist's own stories take turns with the others'.
+  // The song's own stories lead as they are. Every artist's own stories then take turns,
+  // the first artist's included.
   const song = shown.some(story => story.kind === "track" || story.kind === "album");
-  const merged = await shareFeed(api, song ? [] : shown.filter(story => story.kind === "artist"),
-    song ? shown : [], editorial(data.stories.artist), shared, signal);
+  const merged = await shareFeed(api, song ? shown : [], editorial(data.stories.artist), shared, signal);
   return {
     ...feed,
     // With nothing from anyone, the first artist's own fallback stays as it was.

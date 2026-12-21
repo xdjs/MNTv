@@ -81,3 +81,47 @@ it("reads one artist's feed exactly as before when nobody else on the song is on
   expect(result.stories).toEqual([expect.objectContaining({ headline: k1.headline })]);
   expect(result.stories[0]).not.toHaveProperty("about");
 });
+
+it("calls a story together only for artists on this song, named exactly, whichever kind of story it is", async () => {
+  const future = artist(4, "Future");
+  const offSong = story("Metro and 21 Savage made a tape", { linked: true });
+  const word = story("Kygo sees the future of trap differently");
+  const named = story("Kygo flew Future to Bergen");
+  const tip = story("Future fans should hear Kygo", { kind: "discovery" });
+  const own = story("Future bought a studio");
+  serve({
+    [uuid(1)]: feed(uuid(1), [offSong, word, named]),
+    [uuid(4)]: feed(uuid(4), [own, tip]),
+  }, [kygo, future]);
+  const result = await readStories({ ...request, others: [{ provider: "spotify", id: sp(4), name: "Future" }] }, signal);
+  expect(result.stories.map(s => [s.headline, s.together ? "together" : s.about])).toEqual([
+    ["Kygo flew Future to Bergen", "together"],
+    ["Future fans should hear Kygo", "together"],
+    ["Metro and 21 Savage made a tape", "Kygo"],
+    ["Future bought a studio", "Future"],
+    ["Kygo sees the future of trap differently", "Kygo"],
+  ]);
+});
+
+it("keeps the first artist's own stories in the turns when the song has its own stories", async () => {
+  const song = story("The song was cut live", { kind: "track" });
+  const k1 = story("Kygo learned piano at six"), a1 = story("Ava Max cut her own hair");
+  serve({
+    [uuid(1)]: { status: "ok", artistId: uuid(1), generating: false, stories: { track: [song], album: [], artist: [k1] } },
+    [uuid(2)]: feed(uuid(2), [a1]),
+  });
+  const result = await readStories({ ...request, others: request.others!.slice(0, 1) }, signal);
+  expect(result.stories.map(s => s.headline)).toEqual([song.headline, k1.headline, a1.headline]);
+});
+
+it("treats another artist's unreadable feed as unknown: no research is owed for it", async () => {
+  const k1 = story("Kygo learned piano at six");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const name = new URL(url).searchParams.get("name");
+    if (name) return Response.json({ artists: [kygo, ava].filter(a => name === "spotify:artist:" + a.spotify) });
+    return url.includes(uuid(2)) ? new Response(null, { status: 500 }) : Response.json(feed(uuid(1), [k1]));
+  }));
+  const result = await readStories({ ...request, others: request.others!.slice(0, 1) }, signal);
+  expect(result.shared?.uncovered).toEqual([]);
+  expect(result.stories.map(s => s.headline)).toEqual([k1.headline]);
+});
