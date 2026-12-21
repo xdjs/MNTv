@@ -2,7 +2,12 @@ import { playbackRequest } from "./playback";
 import { readStories, type PublishedStory } from "./reader";
 
 export type HomeSong = { title: string; subtitle: string; uri: string; image?: string };
-export type HomeArtist = { name: string; song: HomeSong; stories: PublishedStory[] };
+/** A recent release from the music service's catalog; `song` is what its card plays. */
+export type HomeRelease = {
+  kind: "new-release" | "collab"; headline: string; text: string; imageUrl?: string; song: HomeSong; url?: string;
+};
+export type HomeArtist = { name: string; image?: string; song: HomeSong; release?: HomeRelease; stories: PublishedStory[] };
+export type HomeProgress = { artists: HomeArtist[]; done: number; total: number };
 
 const MAX_SONGS = 10;
 const MAX_ARTISTS = 6;
@@ -13,7 +18,10 @@ const MAX_STORIES = 6;
  * order the music app listed the songs. Read-only: an artist with no saved
  * stories is left out, and nothing here starts research.
  */
-export async function homeStories(songs: HomeSong[], signal: AbortSignal): Promise<HomeArtist[]> {
+export async function homeStories(songs: HomeSong[], signal: AbortSignal, apple = false,
+  onProgress?: (progress: HomeProgress) => void): Promise<HomeArtist[]> {
+  // Apple Music lists albums, and its catalog has the releases: a fuller rail.
+  if (apple) return (await import("./appleLately")).appleLately(songs, signal, onProgress);
   const named = new Set<string>();
   const picks = songs.filter(song => {
     const key = song.subtitle.trim().toLowerCase();

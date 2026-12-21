@@ -1,0 +1,120 @@
+import { splitAppleCredit } from "../../../supabase/functions/_shared/creditedArtists";
+import { readAppleStorefront } from "@/lib/appleStorefront";
+import { playbackRequest } from "./playback";
+import { readStories, type PublishedStory } from "./reader";
+import type { HomeArtist, HomeProgress, HomeRelease, HomeSong } from "./homeStories";
+
+const MAX_ARTISTS = 6;
+const MAX_STORIES = 6;
+const RELEASE_DAYS = 90;
+
+type Resource = {
+  id?: string;
+  attributes?: {
+    name?: string; artistName?: string; albumName?: string; releaseDate?: string; isSingle?: boolean; url?: string;
+    artwork?: { url?: string };
+  };
+  relationships?: { artists?: { data?: { id?: string }[] } };
+  views?: Record<string, { data?: Resource[] } | undefined>;
+};
+
+const art = (r: Resource | undefined, size: number) =>
+  r?.attributes?.artwork?.url?.replace("{w}", String(size)).replace("{h}", String(size)).replace("{f}", "jpg");
+
+/** The release card the web home shows, from catalog data alone. No model writes it. */
+export function appleRelease(artist: string, album: Resource, now = Date.now()): HomeRelease | undefined {
+  const { name, releaseDate, artistName, isSingle, url } = album.attributes ?? {};
+  const days = Math.floor((now - new Date(releaseDate ?? "").getTime()) / 86400_000);
+  if (!album.id || !name || !Number.isFinite(days) || days < 0 || days > RELEASE_DAYS) return;
+  const title = name.replace(/\s+-\s+(Single|EP)$/u, "");
+  const others = splitAppleCredit(artistName, artist).filter(other => other !== artist);
+  const when = days <= 7 ? "this week" : days <= 30 ? "this month" : days <= 60 ? "last month"
+    : `${Math.round(days / 30)} months ago`;
+  return {
+    kind: others.length ? "collab" : "new-release",
+    headline: others.length
+      ? `${artist} teamed up with ${others.slice(0, 2).join(" and ")} on "${title}"`
+      : `${artist} released ${isSingle ? "a new single" : "a new album"}: "${title}"`,
+    text: `Dropped ${when}. Tap in to hear what ${others.length ? "they just made together" : "they've been working on"}.`,
+    imageUrl: art(album, 800),
+    song: { title, subtitle: artistName ?? artist, uri: "apple:album:" + album.id, image: art(album, 300) },
+    url: url?.startsWith("https://music.apple.com/") ? url : undefined,
+  };
+}
+
+/**
+ * "Your artists, lately" for Apple Music: the artists behind the listener's
+ * own albums and songs, each with a recent release from the catalog and the
+ * stories Music Nerd has already saved. Read-only: nothing here starts
+ * research, and no model is called.
+ */
+export async function appleLately(songs: HomeSong[], signal: AbortSignal,
+  onProgress?: (progress: HomeProgress) => void): Promise<HomeArtist[]> {
+  const store = readAppleStorefront();
+  const token = await (await import("@/hooks/useAppleMusicToken")).fetchAppleDeveloperToken();
+  if (!token || signal.aborted || !/^[a-z]{2}$/.test(store)) return [];
+  const get = async (path: string): Promise<Resource[]> => {
+    const res = await fetch("https://api.music.apple.com/v1/catalog/" + store + path, {
+      headers: { Authorization: "Bearer " + token }, signal, redirect: "error", credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+    return res.ok ? ((await res.json()) as { data?: Resource[] }).data ?? [] : [];
+  };
+
+  // Whose albums and songs these are, in the music app's order.
+  const ids = (kind: "album" | "song") => [...new Set(songs.flatMap(song =>
+    new RegExp(`^apple:${kind}:([1-9]\\d{0,19})$`).exec(song.uri)?.[1] ?? []))].slice(0, 20);
+  const [albums, tracks] = await Promise.all((["album", "song"] as const).map(kind => {
+    const list = ids(kind);
+    return list.length ? get(`/${kind}s?ids=${list.join(",")}&include=artists`).catch(() => []) : [];
+  }));
+  const owner = new Map<string, string>();
+  for (const [kind, list] of [["album", albums], ["song", tracks]] as const) {
+    for (const r of list) {
+      const artist = r.relationships?.artists?.data?.[0]?.id;
+      if (r.id && artist && /^[1-9]\d{0,19}$/.test(artist)) owner.set(`apple:${kind}:${r.id}`, artist);
+    }
+  }
+  const artistIds = [...new Set(songs.flatMap(song => owner.get(song.uri) ?? []))].slice(0, MAX_ARTISTS);
+  if (signal.aborted || !artistIds.length) return [];
+
+  const found: (HomeArtist | undefined)[] = [];
+  let done = 0;
+  const report = () => onProgress?.({
+    artists: found.filter((artist): artist is HomeArtist => !!artist), done, total: artistIds.length,
+  });
+  report();
+  await Promise.all(artistIds.map(async (id, index) => {
+    try {
+      const [artist] = await get(`/artists/${id}?views=latest-release,top-songs`);
+      const name = artist?.attributes?.name;
+      if (!name || signal.aborted) return;
+      const latest = [...(artist.views?.["latest-release"]?.data ?? [])]
+        .sort((a, b) => (b.attributes?.releaseDate ?? "").localeCompare(a.attributes?.releaseDate ?? ""))[0];
+      const release = latest && appleRelease(name, latest);
+      const top = artist.views?.["top-songs"]?.data?.find(r => r.id && r.attributes?.name);
+      const song: HomeSong | undefined = top && {
+        title: top.attributes!.name!, subtitle: top.attributes!.artistName ?? name,
+        uri: "apple:song:" + top.id, image: art(top, 300),
+      };
+      let stories: PublishedStory[] = [];
+      if (song) {
+        const request = await playbackRequest({ uri: song.uri, artist: song.subtitle, title: song.title },
+          signal, async () => null).catch(() => undefined);
+        // The artist's feed, never a track: a track read could report a gap to research.
+        if (request && !signal.aborted) {
+          stories = (await readStories({ credit: request.credit }, signal).catch(() => undefined))?.stories
+            .filter(story => story.imageUrl).slice(0, MAX_STORIES) ?? [];
+        }
+      }
+      const play = song ?? release?.song;
+      if (play && (release || stories.length)) {
+        found[index] = { name, image: art(artist, 200) ?? play.image, song: play, release, stories };
+      }
+    } catch { /* one artist's failure never empties the rail */ } finally {
+      done += 1;
+      if (!signal.aborted) report();
+    }
+  }));
+  return found.filter((artist): artist is HomeArtist => !!artist);
+}

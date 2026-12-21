@@ -238,7 +238,8 @@ export default function NativeHome() {
               }] : []),
               ...music.sections.flatMap(section => section.items).map(item => ({ ...item, subtitle: item.subtitle ?? "" })),
             ]}
-            onPlay={song => playSong({ artist: song.subtitle, title: song.title, uri: song.uri, art: song.image })}
+            apple={service === "Apple Music"}
+            onPlay={openRowItem}
           />
         )}
 

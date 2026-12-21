@@ -7,6 +7,11 @@ vi.mock("@/hooks/useStoriesEnvironment", () => ({ useStoriesEnvironment: () => "
 vi.mock("@/lib/stories/reader", () => ({
   storySource: (story: { source: { url: string } }) => ({ url: story.source.url, publisher: "billboard.com" }),
 }));
+const release = {
+  kind: "collab", headline: 'Kygo teamed up with Miguel on "Remind Me to Forget"', text: "Dropped this week.",
+  imageUrl: "https://img.example/r.jpg", url: "https://music.apple.com/us/album/9",
+  song: { title: "Remind Me to Forget", subtitle: "Kygo & Miguel", uri: "apple:album:9" },
+};
 const { default: HomeStoriesRail } = await import("@/components/native/HomeStoriesRail");
 
 const song = { title: "Remind Me to Forget", subtitle: "Kygo & Miguel", uri: "apple:song:1" };
@@ -16,7 +21,7 @@ const story = {
   source: { url: "https://www.billboard.com/kygo", title: null },
 };
 
-beforeEach(() => m.home.mockReset());
+beforeEach(() => { m.home.mockReset(); });
 
 describe("HomeStoriesRail", () => {
   it("shows nothing until an artist has saved stories", async () => {
@@ -37,5 +42,23 @@ describe("HomeStoriesRail", () => {
     fireEvent.click(screen.getByRole("button", { name: /Play Remind Me to Forget/ }));
     expect(onPlay).toHaveBeenCalledWith(song);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows a release card first, playing the release, and counts artists while loading", async () => {
+    let finish: (artists: unknown[]) => void = () => {};
+    m.home.mockImplementation((_songs, _signal, _apple, onProgress) => {
+      onProgress({ artists: [], done: 0, total: 2 });
+      return new Promise(resolve => { finish = resolve; });
+    });
+    const onPlay = vi.fn();
+    render(<HomeStoriesRail songs={[song]} apple onPlay={onPlay} />);
+    expect(await screen.findByRole("status")).toHaveTextContent("0 of 2 ready");
+    finish([{ name: "Kygo", song, release, stories: [story] }]);
+    fireEvent.click(await screen.findByText(release.headline));
+    expect(screen.getByRole("link", { name: /Source: Apple Music/ })).toHaveAttribute("href", release.url);
+    fireEvent.click(screen.getByRole("button", { name: /Play Remind Me to Forget/ }));
+    expect(onPlay).toHaveBeenCalledWith(release.song);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(m.home.mock.calls[0][2]).toBe(true);
   });
 });
