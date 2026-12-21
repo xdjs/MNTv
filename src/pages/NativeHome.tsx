@@ -3,7 +3,7 @@
 // After logging in, the listener picks Spotify (App Remote) or Apple Music
 // (native MusicKit). Music always plays in that app; home shows what it's
 // playing, the listener's own rows from it, and songs with stories ready.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { createPortal } from "react-dom";
 import { Search, UserRound } from "lucide-react";
@@ -19,6 +19,8 @@ import { buildListenRoute } from "@/lib/listenRoute";
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { INTERNAL_BUILD } from "@/lib/stories/buildKind";
 import ServerSwitch from "@/components/native/ServerSwitch";
+import HomeStoriesRail from "@/components/native/HomeStoriesRail";
+import NativePreparing, { type RailStatus } from "@/components/native/NativePreparing";
 import { stagingTracks } from "@/lib/stories/stagingCatalog";
 import { DEMO_TRACKS, getDemoTrackUri } from "@/data/seedNuggets";
 import SearchOverlay from "@/components/SearchOverlay";
@@ -35,6 +37,9 @@ const TIERS: { id: Tier; label: string; blurb: string }[] = [
   { id: "curious", label: "Curious", blurb: "6 stories per song: how it came together." },
   { id: "nerd", label: "Nerd", blurb: "9 stories per song: the deepest cuts." },
 ];
+
+/** The opening splash shows once each time the app starts. */
+let prepared = false;
 
 export default function NativeHome() {
   const navigate = useNavigate();
@@ -70,7 +75,7 @@ export default function NativeHome() {
     navigate(buildListenRoute({ ...t, streamingService: service }));
 
   const playSong = (song: Parameters<typeof listen>[0]) => {
-    // Tapping a song or its "The story" card resumes it when paused. The
+    // Tapping a song resumes it when it is the current one and paused. The
     // floating player opens the story without changing the pause state.
     if (music.nowPlaying?.isPaused && music.nowPlaying.uri === song.uri) music.toggle();
     listen(song);
@@ -108,8 +113,14 @@ export default function NativeHome() {
     : !session.ready ? "splash"
     : "home";
 
-  // The floating player belongs to the signed-in app, not the welcome flow.
-  useEffect(() => setPlayerGateOpen(screen === "home"), [screen]);
+  // Once per launch, the home screen opens behind a splash while its rail gets ready.
+  const [preparing, setPreparing] = useState(() => !prepared && STAGING_STORIES);
+  const [railStatus, setRailStatus] = useState<RailStatus>();
+  const finishPreparing = useCallback(() => { prepared = true; setPreparing(false); }, []);
+  const showPreparing = preparing && screen === "home" && service === "Apple Music";
+
+  // The floating player belongs to the signed-in app, not the welcome flow or the splash.
+  useEffect(() => setPlayerGateOpen(screen === "home" && !showPreparing), [screen, showPreparing]);
 
   const initial = (musicNerd.email ?? "").trim().charAt(0).toUpperCase();
   const { url: photo } = useMusicNerdPhoto();
@@ -196,35 +207,20 @@ export default function NativeHome() {
           <SetupCard need={music.setup.kind} onRun={music.runSetup} />
         )}
 
-        {music.nowPlaying && (
-          <section className="mt-7">
-            <h2 className="mb-3 text-[19px] font-bold">
-              {music.nowPlaying.isPaused ? "Pick up where you left off" : `Now playing in ${service}`}
-            </h2>
-            <button
-              onClick={() =>
-                playSong({
-                  artist: music.nowPlaying.artist,
-                  title: music.nowPlaying.title,
-                  album: music.nowPlaying.album,
-                  uri: music.nowPlaying.uri,
-                  art: music.nowPlaying.albumArt?.startsWith("data:") ? undefined : music.nowPlaying.albumArt,
-                })
-              }
-              className="flex w-full items-center gap-4 rounded-xl bg-white/5 p-3 text-left"
-            >
-              {music.nowPlaying.albumArt ? (
-                <img src={music.nowPlaying.albumArt} alt="" className="h-16 w-16 rounded" />
-              ) : (
-                <div className="h-16 w-16 rounded bg-white/10" />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">{music.nowPlaying.title}</p>
-                <p className="truncate text-sm text-white/60">{music.nowPlaying.artist}</p>
-              </div>
-              <span className="flex-shrink-0 text-sm font-semibold text-primary">The story ▶</span>
-            </button>
-          </section>
+        {/* Saved stories for the artists behind those rows: read, then play. */}
+        {STAGING_STORIES && (
+          <HomeStoriesRail
+            songs={[
+              ...(music.nowPlaying ? [{
+                title: music.nowPlaying.title, subtitle: music.nowPlaying.artist, uri: music.nowPlaying.uri,
+                image: music.nowPlaying.albumArt?.startsWith("data:") ? undefined : music.nowPlaying.albumArt,
+              }] : []),
+              ...music.sections.flatMap(section => section.items).map(item => ({ ...item, subtitle: item.subtitle ?? "" })),
+            ]}
+            apple={service === "Apple Music"}
+            onPlay={openRowItem}
+            onStatus={setRailStatus}
+          />
         )}
 
         {/* The listener's own rows from their music app. */}
@@ -272,6 +268,12 @@ export default function NativeHome() {
       </div>
 
       {createPortal(<SearchOverlay open={searchOpen} onClose={() => setSearchOpen(false)} />, document.body)}
+      {createPortal(
+        <AnimatePresence>
+          {showPreparing && <NativePreparing key="preparing" status={railStatus} onDone={finishPreparing} />}
+        </AnimatePresence>,
+        document.body,
+      )}
 
       {/* Profile sheet: account and story level. Rendered on <body>: the
           page's fade-in leaves a filter on its wrapper, and on iOS that pins
