@@ -3,7 +3,7 @@
 // After logging in, the listener picks Spotify (App Remote) or Apple Music
 // (native MusicKit). Music always plays in that app; home shows what it's
 // playing, the listener's own rows from it, and songs with stories ready.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { createPortal } from "react-dom";
 import { Search, UserRound } from "lucide-react";
@@ -20,6 +20,7 @@ import { STAGING_STORIES } from "@/lib/stories/reader";
 import { INTERNAL_BUILD } from "@/lib/stories/buildKind";
 import ServerSwitch from "@/components/native/ServerSwitch";
 import HomeStoriesRail from "@/components/native/HomeStoriesRail";
+import NativePreparing, { type RailStatus } from "@/components/native/NativePreparing";
 import { stagingTracks } from "@/lib/stories/stagingCatalog";
 import { DEMO_TRACKS, getDemoTrackUri } from "@/data/seedNuggets";
 import SearchOverlay from "@/components/SearchOverlay";
@@ -36,6 +37,9 @@ const TIERS: { id: Tier; label: string; blurb: string }[] = [
   { id: "curious", label: "Curious", blurb: "6 stories per song: how it came together." },
   { id: "nerd", label: "Nerd", blurb: "9 stories per song: the deepest cuts." },
 ];
+
+/** The opening splash shows once each time the app starts. */
+let prepared = false;
 
 export default function NativeHome() {
   const navigate = useNavigate();
@@ -109,8 +113,14 @@ export default function NativeHome() {
     : !session.ready ? "splash"
     : "home";
 
-  // The floating player belongs to the signed-in app, not the welcome flow.
-  useEffect(() => setPlayerGateOpen(screen === "home"), [screen]);
+  // Once per launch, the home screen opens behind a splash while its rail gets ready.
+  const [preparing, setPreparing] = useState(() => !prepared && STAGING_STORIES);
+  const [railStatus, setRailStatus] = useState<RailStatus>();
+  const finishPreparing = useCallback(() => { prepared = true; setPreparing(false); }, []);
+  const showPreparing = preparing && screen === "home" && service === "Apple Music";
+
+  // The floating player belongs to the signed-in app, not the welcome flow or the splash.
+  useEffect(() => setPlayerGateOpen(screen === "home" && !showPreparing), [screen, showPreparing]);
 
   const initial = (musicNerd.email ?? "").trim().charAt(0).toUpperCase();
   const { url: photo } = useMusicNerdPhoto();
@@ -209,6 +219,7 @@ export default function NativeHome() {
             ]}
             apple={service === "Apple Music"}
             onPlay={openRowItem}
+            onStatus={setRailStatus}
           />
         )}
 
@@ -257,6 +268,12 @@ export default function NativeHome() {
       </div>
 
       {createPortal(<SearchOverlay open={searchOpen} onClose={() => setSearchOpen(false)} />, document.body)}
+      {createPortal(
+        <AnimatePresence>
+          {showPreparing && <NativePreparing key="preparing" status={railStatus} onDone={finishPreparing} />}
+        </AnimatePresence>,
+        document.body,
+      )}
 
       {/* Profile sheet: account and story level. Rendered on <body>: the
           page's fade-in leaves a filter on its wrapper, and on iOS that pins

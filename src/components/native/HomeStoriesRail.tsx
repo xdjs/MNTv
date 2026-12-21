@@ -51,13 +51,16 @@ function Chip({ kind }: { kind: Kind }) {
  * behind the listener's own songs. A card opens the story to read; its play
  * button starts that artist's song and the rest of their stories.
  */
-export default function HomeStoriesRail({ songs, apple = false, onPlay }: {
+export default function HomeStoriesRail({ songs, apple = false, onPlay, onStatus }: {
   songs: HomeSong[]; apple?: boolean; onPlay: (song: HomeSong) => void;
+  /** For the opening splash: loading, then ready with a first artist or empty with none. */
+  onStatus?: (status: "loading" | "ready" | "empty") => void;
 }) {
   const environment = useStoriesEnvironment();
   const [artists, setArtists] = useState<HomeArtist[]>([]);
   const [pending, setPending] = useState<{ done: number; total: number; researching: number }>();
   const [open, setOpen] = useState<{ artist: HomeArtist; card: Card }>();
+  const [settled, setSettled] = useState<boolean>();
   const key = JSON.stringify(songs.map(song => [song.uri, song.subtitle, song.title]));
 
   const shownFor = useRef(environment);
@@ -70,6 +73,7 @@ export default function HomeStoriesRail({ songs, apple = false, onPlay }: {
     }
     setPending(undefined);
     if (!songs.length) return;
+    setSettled(false);
     const control = new AbortController();
     homeStories(songs, control.signal, apple, progress => {
       if (control.signal.aborted) return;
@@ -79,14 +83,18 @@ export default function HomeStoriesRail({ songs, apple = false, onPlay }: {
     }, RESEARCH).then(found => {
       if (control.signal.aborted) return;
       setPending(undefined);
+      setSettled(true);
       // A failed refresh keeps the cards already on screen.
       if (found.length) setArtists(found);
-    }).catch(() => { if (!control.signal.aborted) setPending(undefined); });
+    }).catch(() => { if (!control.signal.aborted) { setPending(undefined); setSettled(true); } });
     return () => control.abort();
     // `key` is the songs' identity; the array itself is rebuilt on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, environment, apple]);
 
+
+  const status = artists.length ? "ready" : settled ? "empty" : settled === false ? "loading" : undefined;
+  useEffect(() => { if (status) onStatus?.(status); }, [status, onStatus]);
 
   const loading = !!pending && pending.done < pending.total;
   const researching = pending?.researching ?? 0;
