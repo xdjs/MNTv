@@ -60,15 +60,20 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
       publish(feed);
       const owed = !feed?.shared ? []
         : feed.gap && !feed.gap.generating ? [feed.gap.artistId, ...feed.shared.uncovered] : feed.shared.uncovered;
-      if (feed?.songGap && signal && !owed.some(id => !asked.has(id))) {
-        // Everyone on the song has stories, and the song has none: research the song.
-        if (submit && !songsAsked.current[environment].has(songGapKey(feed))) setStartedKey(key);
-        void followSongGap(feed, signal, publish, songsAsked.current[environment], submit);
-      } else if (feed?.shared && signal) {
+      // Everyone on the song has stories, and the song has none: the song is researched.
+      // Its follower then does the polling, so the shared one only asks and links.
+      const forSong = !!feed?.songGap && !!signal && !owed.some(id => !asked.has(id));
+      if (feed?.shared && signal) {
         // A song with several artists has one follower for all of them.
         if (submit && owed.some(id => !asked.has(id))) setStartedKey(key);
         const memory: SongMemory = { attempted: asked, ...songs.current[environment] };
-        void followSharedSong(feed, signal, publish, memory, submit, linkSongStories);
+        void followSharedSong(feed, signal, publish, memory, submit, linkSongStories, forSong);
+      }
+      if (forSong && feed && signal) {
+        if (submit && !songsAsked.current[environment].has(songGapKey(feed))) setStartedKey(key);
+        void followSongGap(feed, signal, publish, songsAsked.current[environment], submit);
+      } else if (feed?.shared) {
+        // Handled above.
       } else if (feed?.gap && signal) {
         if (submit && !feed.generating && !asked.has(feed.gap.artistId)) setStartedKey(key);
         void followEmptyFeed(feed, signal, publish, asked, submit);
