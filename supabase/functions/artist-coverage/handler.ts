@@ -163,15 +163,16 @@ export async function coverage(
     ) return reply(503);
     const { track: aboutSong, album, artist } = feed.stories ?? {};
     if (![aboutSong, album, artist].every(Array.isArray)) return reply(503);
-    // The artist comes first: with no stories of their own, the usual artist
-    // request. The song's stories never stand in for the artist's.
+    // The artist's own stories. The song's never stand in for them.
     const noArtist = isStoryCoverageGap({
       track: track ? [] : aboutSong,
       album,
       artist,
     });
-    // Then the song: an artist with stories, and none about this song.
-    const noSong = !!track && !noArtist &&
+    // The song comes first (Pete, 2026-12-21): a song with no stories about
+    // it is researched before the artist. When nothing can be researched
+    // about it, the same request goes on to the artist.
+    const noSong = !!track &&
       !aboutSong.some((row: unknown) =>
         !!row && typeof row === "object" && "kind" in row &&
         row.kind === "track"
@@ -179,23 +180,29 @@ export async function coverage(
     if (!noArtist && !noSong) return reply(200, "covered");
     if (feed.generating) return reply(200, "busy");
 
-    // A POST with no target asks for artist stories; one that names the
-    // song asks for stories about it. Only this request carries the app
-    // key. The API deduplicates simultaneous submissions.
-    const result = await send(path, {
-      method: "POST",
-      headers: noSong
-        ? { "x-api-key": key, "content-type": "application/json" }
-        : { "x-api-key": key },
-      ...(noSong
-        ? { body: JSON.stringify({ track, about: "song", ...named }) }
-        : {}),
-      redirect: "error",
-      credentials: "omit",
-      signal: AbortSignal.timeout(5000),
-    });
-    // The API researches a song once: asked again, there is nothing more to do.
-    if (noSong && result.status === 409) return reply(200, "covered");
+    // A POST that names the song asks for stories about it; one with no
+    // target asks for artist stories. Only these requests carry the app key.
+    // The API deduplicates simultaneous submissions.
+    const ask = (song: boolean) =>
+      send(path, {
+        method: "POST",
+        headers: song
+          ? { "x-api-key": key, "content-type": "application/json" }
+          : { "x-api-key": key },
+        ...(song
+          ? { body: JSON.stringify({ track, about: "song", ...named }) }
+          : {}),
+        redirect: "error",
+        credentials: "omit",
+        signal: AbortSignal.timeout(5000),
+      });
+    let result = noSong ? await ask(true) : await ask(false);
+    // A song already researched (409), or one the API can't confirm (400),
+    // has nothing more to give: the artist is next, when they have no stories.
+    if (noSong && (result.status === 409 || result.status === 400)) {
+      if (!noArtist) return reply(200, "covered");
+      result = await ask(false);
+    }
     if (result.status === 429) return reply(200, "limited");
     if (result.status !== 202) {
       console.warn("Stories rejected Generate", environment, result.status);

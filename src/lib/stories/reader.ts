@@ -68,7 +68,9 @@ export type StoryFeed = {
   /** The recording is known, but Music Nerd has no single artist for its credit. */
   missing?: boolean;
   /** `generating` is the first artist's own job; the feed's flag also covers the other artists'. */
-  gap?: { artistId: string; generating?: boolean; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
+  /** `about` is the song being played, when it can be named to Music Nerd: it is researched first. */
+  gap?: { artistId: string; generating?: boolean; about?: { track: string; song: string };
+    refresh: (signal: AbortSignal) => Promise<StoryFeed> };
   /** A song with several credited artists: the song on Spotify, its first artist, the other
    *  artists with no stories of their own yet, and how to read all of it again. */
   shared?: { song?: string; artistId: string; uncovered: string[]; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
@@ -304,6 +306,7 @@ async function readPage(api: StoriesApi, path: string, artistId: string, query: 
   };
   // An artist with stories and none researched for this song: the song is owed its own.
   const track = query.get("track");
+  if (feed.gap && track && songId) feed.gap.about = { track, song: songId };
   // Only a song known on Spotify can be asked about: Music Nerd checks the title against it.
   if (track && songId && !gap && stories.length && !stories.some(story => story.kind === "track")) {
     feed.songGap = { artistId, title: track, song: songId, refresh };

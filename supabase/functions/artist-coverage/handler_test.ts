@@ -471,18 +471,49 @@ Deno.test("an artist with stories and none about the song gets the song research
     researched.data.outcome !== "covered" || researched.tasks !== 0
   ) throw Error("A covered song was researched");
 
-  // With no stories of their own, the artist comes first: the usual request, with no body.
-  const artistFirst = await run([
+  // With no stories at all, the song still comes first.
+  const songFirst = await run([
     Response.json(session),
     Response.json(empty),
-    Response.json({ status: "ok", jobId, alreadyRunning: true }, {
+    Response.json({ status: "ok", jobId, alreadyRunning: false }, {
       status: 202,
     }),
+    Response.json({ ...slice, done: true }),
   ], { artistId, track, song });
   if (
-    artistFirst.data.outcome !== "busy" ||
-    artistFirst.requests[2].body !== null
-  ) throw Error("The song went before the artist");
+    songFirst.data.outcome !== "queued" ||
+    await songFirst.requests[2].text() !==
+      JSON.stringify({ track, about: "song", song })
+  ) throw Error("The artist went before the song");
+
+  // A song with nothing to research (already researched, or one the API can't
+  // confirm) goes on to the artist in the same request: the usual one, no body.
+  for (const refusal of [409, 400]) {
+    const thenArtist = await run([
+      Response.json(session),
+      Response.json(empty),
+      new Response(null, { status: refusal }),
+      Response.json({ status: "ok", jobId, alreadyRunning: false }, {
+        status: 202,
+      }),
+      Response.json({ ...slice, done: true }),
+    ], { artistId, track, song });
+    if (
+      thenArtist.data.outcome !== "queued" ||
+      thenArtist.requests.length < 4 ||
+      thenArtist.requests[3].method !== "POST" ||
+      thenArtist.requests[3].body !== null
+    ) throw Error("The artist was not researched after the song");
+  }
+  // An artist with stories is not researched again for it.
+  const nothingMore = await run([
+    Response.json(session),
+    Response.json(withArtist),
+    new Response(null, { status: 400 }),
+  ], { artistId, track, song });
+  if (
+    nothingMore.data.outcome !== "covered" || nothingMore.requests.length !== 3
+  ) throw Error("An artist with stories was researched again");
 
   // A job already running, and the day's limit, are reported as they are for an artist.
   const busy = await run([
