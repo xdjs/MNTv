@@ -258,8 +258,9 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // MARK: - Home rows
 
-    /// "Recently played" plus Apple's personal recommendations, shaped like
-    /// the Spotify plugin's sections so home renders both the same way.
+    /// The listener's recent songs, heavy rotation and recent albums, then
+    /// Apple's personal recommendations, shaped like the Spotify plugin's
+    /// sections so home renders both the same way.
     /// Prefer Apple’s personalized rows. Use local songs if no recent containers are available.
     @objc func getRecommended(_ call: CAPPluginCall) {
         guard MusicAuthorization.currentStatus == .authorized else {
@@ -270,11 +271,37 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
             var sections: [[String: Any]] = []
             var errors: [String] = []
             do {
+                var recentSongs = MusicRecentlyPlayedRequest<Song>()
+                recentSongs.limit = 20
+                var seen = Set<String>()
+                let mapped: [[String: Any]] = try await recentSongs.response().items.compactMap { song in
+                    // Only catalog songs: an uploaded or matched library song has no catalog ID to look up or play.
+                    let id = song.id.rawValue
+                    guard !id.isEmpty, id.allSatisfy(\.isNumber), seen.insert(id).inserted else { return nil }
+                    var out = self.entry(title: song.title, subtitle: song.artistName, uri: "apple:song:\(id)", art: song.artwork)
+                    out["container"] = false
+                    return out
+                }
+                if !mapped.isEmpty { sections.append(["title": "Recently played songs", "uri": "apple:recent-songs", "items": mapped]) }
+            } catch {
+                print("[AppleMusic] recent songs failed:", error)
+                errors.append("recentSongs: \(error)")
+            }
+            do {
+                let url = URL(string: "https://api.music.apple.com/v1/me/history/heavy-rotation?limit=10")!
+                let data = try await MusicDataRequest(urlRequest: URLRequest(url: url)).response().data
+                let mapped = Self.heavyRotation(data)
+                if !mapped.isEmpty { sections.append(["title": "On heavy rotation", "uri": "apple:heavy-rotation", "items": mapped]) }
+            } catch {
+                print("[AppleMusic] heavy rotation failed:", error)
+                errors.append("heavy: \(error)")
+            }
+            do {
                 var recent = MusicRecentlyPlayedContainerRequest()
                 recent.limit = 12
                 let items = try await recent.response().items
                 let mapped = items.compactMap { self.describe($0) }
-                if !mapped.isEmpty { sections.append(["title": "Recently played", "uri": "apple:recent", "items": mapped]) }
+                if !mapped.isEmpty { sections.append(["title": "Recently played albums", "uri": "apple:recent", "items": mapped]) }
             } catch {
                 print("[AppleMusic] recently played failed:", error)
                 errors.append("recent: \(error)")
@@ -296,6 +323,30 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
                 errors.append("recs: \(error)")
             }
             call.resolve(["sections": sections, "errors": errors])
+        }
+    }
+
+    /// Apple's heavy rotation: the catalog albums and playlists the listener plays most.
+    /// Library playlists and stations are left out: `play` finds these two by catalog ID.
+    static func heavyRotation(_ data: Data) -> [[String: Any]] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = root["data"] as? [[String: Any]] else { return [] }
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String, let type = row["type"] as? String,
+                  let attributes = row["attributes"] as? [String: Any],
+                  let name = attributes["name"] as? String else { return nil }
+            let album = type == "albums" && !id.isEmpty && id.allSatisfy(\.isNumber)
+            guard album || (type == "playlists" && id.hasPrefix("pl.")) else { return nil }
+            var out: [String: Any] = [
+                "title": name,
+                "subtitle": (attributes[album ? "artistName" : "curatorName"] as? String) ?? (album ? "" : "Playlist"),
+                "uri": "apple:\(album ? "album" : "playlist"):\(id)", "playable": true, "container": true,
+            ]
+            if let template = (attributes["artwork"] as? [String: Any])?["url"] as? String {
+                out["image"] = template.replacingOccurrences(of: "{w}", with: "300")
+                    .replacingOccurrences(of: "{h}", with: "300").replacingOccurrences(of: "{f}", with: "jpg")
+            }
+            return out
         }
     }
 

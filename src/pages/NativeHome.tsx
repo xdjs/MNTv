@@ -71,7 +71,7 @@ export default function NativeHome() {
     navigate(buildListenRoute({ ...t, streamingService: service }));
 
   const playSong = (song: Parameters<typeof listen>[0]) => {
-    // Tapping a song or its "The story" card resumes it when paused. The
+    // Tapping a song resumes it when it is the current one and paused. The
     // floating player opens the story without changing the pause state.
     if (music.nowPlaying?.isPaused && music.nowPlaying.uri === song.uri) music.toggle();
     listen(song);
@@ -195,37 +195,6 @@ export default function NativeHome() {
         {/* Setup: what the music app needs before home can show your music. */}
         {music.setup && (
           <SetupCard need={music.setup.kind} onRun={music.runSetup} />
-        )}
-
-        {music.nowPlaying && (
-          <section className="mt-7">
-            <h2 className="mb-3 text-[19px] font-bold">
-              {music.nowPlaying.isPaused ? "Pick up where you left off" : `Now playing in ${service}`}
-            </h2>
-            <button
-              onClick={() =>
-                playSong({
-                  artist: music.nowPlaying.artist,
-                  title: music.nowPlaying.title,
-                  album: music.nowPlaying.album,
-                  uri: music.nowPlaying.uri,
-                  art: music.nowPlaying.albumArt?.startsWith("data:") ? undefined : music.nowPlaying.albumArt,
-                })
-              }
-              className="flex w-full items-center gap-4 rounded-xl bg-white/5 p-3 text-left"
-            >
-              {music.nowPlaying.albumArt ? (
-                <img src={music.nowPlaying.albumArt} alt="" className="h-16 w-16 rounded" />
-              ) : (
-                <div className="h-16 w-16 rounded bg-white/10" />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">{music.nowPlaying.title}</p>
-                <p className="truncate text-sm text-white/60">{music.nowPlaying.artist}</p>
-              </div>
-              <span className="flex-shrink-0 text-sm font-semibold text-primary">The story ▶</span>
-            </button>
-          </section>
         )}
 
         {/* Saved stories for the artists behind those rows: read, then play. */}
