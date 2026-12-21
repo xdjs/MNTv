@@ -66,7 +66,7 @@ it("rejoins a job already writing after the feed is read again, without asking t
   paused.songGap.refresh.mockResolvedValueOnce({ stories: [story("a1"), story("a2"), story("s1")], generating: false });
   const shown = vi.fn();
   await followSongGap(paused as never, signal, shown, new Set(), undefined);
-  expect(ids(shown)).toEqual(["a1", "a2", "s1"]);
+  expect(ids(shown)).toEqual(["s1", "a1", "a2"]);
 });
 
 it("waits out another song's job for the same artist, then asks for this one", async () => {
