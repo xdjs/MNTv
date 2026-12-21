@@ -32,6 +32,20 @@ it("puts the song's stories straight after the card being read, and first when n
   expect(await run(undefined)).toEqual(["s1", "s2", "a1", "a2", "a3"]);
 });
 
+it("keeps the song's stories together when they arrive one at a time", async () => {
+  const { setCurrentCard } = await import("./currentCard");
+  setCurrentCard("a1");
+  const initial = feed({ stories: [story("a1"), story("a2"), story("a3")] });
+  initial.songGap.refresh
+    .mockResolvedValueOnce({ stories: [story("s1"), story("a1"), story("a2"), story("a3")], generating: true, songGap: undefined })
+    .mockResolvedValueOnce({ stories: [story("s1"), story("s2"), story("a1"), story("a2"), story("a3")], generating: false });
+  const apply = vi.fn();
+  await followSongGap(initial as never, signal, apply, new Set(), vi.fn(async () => "queued" as const));
+  setCurrentCard(undefined);
+  // The second lands beside the first, though the listener is still on the first card.
+  expect(ids(apply)).toEqual(["a1", "s1", "s2", "a2", "a3"]);
+});
+
 it("asks once for the song with its Spotify track, keeps the stories on screen, and adds the song's behind them", async () => {
   const submit = vi.fn(async () => "queued" as const);
   const initial = feed();
