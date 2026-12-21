@@ -1,5 +1,6 @@
 import type { PublishedStory, StoryFeed } from "./reader";
 import type { Outcome } from "./requestArtistCoverage";
+import { currentCard } from "./currentCard";
 import { withStoryDeadline } from "./withStoryDeadline";
 import { waitForStoryPoll } from "./waitForStoryPoll";
 
@@ -12,9 +13,9 @@ export function songGapKey(feed: StoryFeed | null | undefined) {
 
 /**
  * An artist with stories, playing a song with none about it: ask once for the
- * song to be researched, then follow the job. Its stories join behind the ones
- * on screen as they are saved, so the card being read never moves; the next
- * time the song is opened they lead. The stories on screen stay throughout.
+ * song to be researched, then follow the job. Its stories come in straight after
+ * the card being read as they are saved, so that card never moves and the song is
+ * what the listener sees next; the next time the song is opened they lead.
  *
  * One job runs per artist. When another is already writing (this song's, from
  * before the feed was read again, or another song's), it is followed first;
@@ -48,9 +49,14 @@ export async function followSongGap(
         if (signal.aborted) return;
         current = await withStoryDeadline(signal, gap.refresh);
         if (signal.aborted) return;
-        const place = (id: string) => shown.includes(id) ? shown.indexOf(id) : shown.length;
-        const stories: PublishedStory[] = [...current.stories].sort((a, b) => place(a.id) - place(b.id));
-        const added = stories.some(story => !shown.includes(story.id));
+        // The cards on screen keep their order. New ones come next: straight after the card
+        // being read, so the song's stories are the listener's next card and nothing moves
+        // under them (Pete, 2026-12-21). With no card up yet, they lead.
+        const fresh = current.stories.filter(story => !shown.includes(story.id));
+        const kept = shown.flatMap(id => current.stories.find(story => story.id === id) ?? []);
+        const at = kept.findIndex(story => story.id === currentCard()) + 1;
+        const stories: PublishedStory[] = [...kept.slice(0, at), ...fresh, ...kept.slice(at)];
+        const added = fresh.length > 0;
         shown.splice(0, shown.length, ...stories.map(story => story.id));
         if (added || !current.generating) apply({ ...current, stories });
         if (!current.generating) break;

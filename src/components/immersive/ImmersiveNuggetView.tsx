@@ -1,3 +1,4 @@
+import { setCurrentCard } from "@/lib/stories/currentCard";
 import StoryResearchStatus from "@/components/StoryResearchStatus";
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { savedStoryKey } from "@/lib/stories/savedStoryKey";
@@ -378,6 +379,11 @@ export default function ImmersiveNuggetView({
   // nugget exists.
   const activeNugget = nuggets[activeIndex] ?? nuggets[0];
   const activeSource = activeNugget ? sources.get(activeNugget.sourceId) : undefined;
+  // Research that lands mid-song puts its cards after the one being read.
+  useEffect(() => {
+    setCurrentCard(activeNugget?.sourceId);
+    return () => setCurrentCard(undefined);
+  }, [activeNugget?.sourceId]);
   // A complete API response is available to browse immediately. The
   // playback timer still controls automatic advances.
   const unlockedCount = STAGING_STORIES ? nuggets.length : unlockedIds.size;
