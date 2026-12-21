@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, waitFor, act, screen } from "@testing-library/react";
+import { render, waitFor, act, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 // Mock supabase BEFORE importing ArtistProfile so the component picks up
@@ -129,4 +129,26 @@ it("renders fallback songs without describing them as Spotify's popular ranking"
   expect(await screen.findByText("Test Song")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Songs" })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Popular" })).not.toBeInTheDocument();
+});
+it("shows the discography grouped by type, and typing in its search does not leave the page", async () => {
+  const response = fakeArtistResponse("4Z8W4fKeB5YxbusRsdQVPb", "Radiohead");
+  (response.data.albums as unknown[]) = [
+    { name: "Kid A", imageUrl: "", releaseDate: "2000-10-02", albumType: "album", totalTracks: 10, uri: "spotify:album:6GjwtEZcfenmOf6l18N7T7" },
+    { name: "Creep", imageUrl: "", releaseDate: "1992-09-21", albumType: "single", totalTracks: 2, uri: "spotify:album:6dVIqQ8qmQ5GBnJ9shOYGE" },
+  ];
+  invoke.mockResolvedValueOnce(response);
+  renderAt("/artist/spotify::4Z8W4fKeB5YxbusRsdQVPb::Radiohead");
+
+  expect(await screen.findByRole("heading", { name: "Discography" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Albums 1" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Singles & EPs 1" })).toBeInTheDocument();
+  // Music Nerd links are off outside the Stories reader: no empty section.
+  expect(screen.queryByRole("heading", { name: "Links" })).not.toBeInTheDocument();
+
+  // The page listens for Backspace / Enter / arrows on window to navigate.
+  const search = screen.getByRole("searchbox", { name: "Search releases" });
+  for (const key of ["Backspace", "Enter", "ArrowDown", "Escape"]) {
+    expect(fireEvent.keyDown(search, { key })).toBe(true);
+  }
+  expect(screen.getByRole("heading", { name: "Discography" })).toBeInTheDocument();
 });
