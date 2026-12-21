@@ -117,6 +117,19 @@ Deno.test("rejects caller-selected origins, extra targets, missing activation an
       {},
       { artistId: "../x" },
       { artistId, track: "Song" },
+      { artistId, track: "", song: "4iV5W9uYEdYUVa79Axb7Rh" },
+      { artistId, track: 5, song: "4iV5W9uYEdYUVa79Axb7Rh" },
+      { artistId, track: "x".repeat(201), song: "4iV5W9uYEdYUVa79Axb7Rh" },
+      { artistId, track: "Song\nInjected", song: "4iV5W9uYEdYUVa79Axb7Rh" },
+      { artistId, track: "Song", song: "not a track" },
+      { artistId, track: "Song", song: "4iV5W9uYEdYUVa79Axb7Rh", album: "A" },
+      {
+        artistId,
+        track: "Song",
+        song: "4iV5W9uYEdYUVa79Axb7Rh",
+        about: "song",
+      },
+      { artistId, track: "Song", song: "4iV5W9uYEdYUVa79Axb7Rh", link: true },
       { artistId, origin: stage },
       { artistId, environment: "preview" },
       { artistId, environment: stage },
@@ -136,31 +149,62 @@ Deno.test("rejects caller-selected origins, extra targets, missing activation an
 });
 
 Deno.test("research is on for every artist by default, and a switch or a list can still limit it", async () => {
-  const open = await run([Response.json(session), Response.json(empty)], { artistId }, undefined);
+  const open = await run([Response.json(session), Response.json(empty)], {
+    artistId,
+  }, undefined);
   if (open.requests.length !== 3) throw Error("Default should be on");
-  const off = await run([], { artistId }, undefined, { STORIES_STAGING_RESEARCH: "off" });
-  if (off.data.outcome !== "disabled" || off.requests.length) throw Error("Switch failed");
-  const listed = await run([], { artistId, environment: "production" }, undefined, { STORIES_PRODUCTION_ARTISTS: jobId });
-  if (listed.data.outcome !== "disabled" || listed.requests.length) throw Error("List failed");
+  const off = await run([], { artistId }, undefined, {
+    STORIES_STAGING_RESEARCH: "off",
+  });
+  if (off.data.outcome !== "disabled" || off.requests.length) {
+    throw Error("Switch failed");
+  }
+  const listed = await run(
+    [],
+    { artistId, environment: "production" },
+    undefined,
+    { STORIES_PRODUCTION_ARTISTS: jobId },
+  );
+  if (listed.data.outcome !== "disabled" || listed.requests.length) {
+    throw Error("List failed");
+  }
 });
 
 Deno.test("a production request goes to the production API with its own key and starts the work there straight away", async () => {
   const api = "https://api.musicnerd.net";
   const live = api + "/api/artist/" + artistId + "/stories";
-  const { requests, data, status, tasks } = await run([
-    Response.json(session),
-    Response.json(empty),
-    Response.json({ status: "ok", jobId, alreadyRunning: false }, { status: 202 }),
-    Response.json(slice),
-    Response.json({ ...slice, done: true }),
-  ], { artistId, environment: "production" }, undefined);
-  if (status !== 202 || data.outcome !== "queued" || tasks !== 1) throw Error("Unexpected outcome");
-  if (requests.length !== 5 || requests[1].url !== live || requests[2].url !== live) throw Error("Wrong API");
-  if (requests[2].headers.get("x-api-key") !== "live-key") throw Error("Wrong key");
-  for (const step of requests.slice(3)) {
-    if (step.url !== api + "/api/research/advance" || step.headers.has("x-api-key")) throw Error("Unsafe worker request");
+  const { requests, data, status, tasks } = await run(
+    [
+      Response.json(session),
+      Response.json(empty),
+      Response.json({ status: "ok", jobId, alreadyRunning: false }, {
+        status: 202,
+      }),
+      Response.json(slice),
+      Response.json({ ...slice, done: true }),
+    ],
+    { artistId, environment: "production" },
+    undefined,
+  );
+  if (status !== 202 || data.outcome !== "queued" || tasks !== 1) {
+    throw Error("Unexpected outcome");
   }
-  if (requests.some((r) => r.url.includes("staging"))) throw Error("Reached staging");
+  if (
+    requests.length !== 5 || requests[1].url !== live ||
+    requests[2].url !== live
+  ) throw Error("Wrong API");
+  if (requests[2].headers.get("x-api-key") !== "live-key") {
+    throw Error("Wrong key");
+  }
+  for (const step of requests.slice(3)) {
+    if (
+      step.url !== api + "/api/research/advance" ||
+      step.headers.has("x-api-key")
+    ) throw Error("Unsafe worker request");
+  }
+  if (requests.some((r) => r.url.includes("staging"))) {
+    throw Error("Reached staging");
+  }
 });
 
 Deno.test("auth failure, failed reads and unverifiable feeds never reach Generate", async () => {
@@ -372,5 +416,85 @@ Deno.test("a story linked from another artist never counts as this artist's cove
   const closed = await run([Response.json(session), Response.json(bad)]);
   if (covered.data.outcome !== "covered" || closed.data.outcome !== "covered") {
     throw Error("Coverage rule changed");
+  }
+});
+
+Deno.test("an artist with stories and none about the song gets the song researched, once", async () => {
+  const track = "Remind Me to Forget";
+  const song = "4iV5W9uYEdYUVa79Axb7Rh";
+  const own = {
+    kind: "artist",
+    id: jobId,
+    headline: "Kygo learned piano at six",
+    text: "T",
+  };
+  const withArtist = {
+    ...empty,
+    stories: { track: [], album: [], artist: [own] },
+  };
+  const queued = await run([
+    Response.json(session),
+    Response.json(withArtist),
+    Response.json({ status: "ok", jobId, alreadyRunning: false }, {
+      status: 202,
+    }),
+    Response.json({ ...slice, done: true }),
+  ], { artistId, track, song });
+  const [, read, post] = queued.requests;
+  if (
+    queued.data.outcome !== "queued" || queued.tasks !== 1 ||
+    read.url !== path + "?track=Remind%20Me%20to%20Forget" ||
+    post.url !== path || post.method !== "POST" ||
+    post.headers.get("x-api-key") !== "test-key" ||
+    await post.text() !== JSON.stringify({ track, about: "song", song })
+  ) throw Error("Unexpected song request");
+
+  // Already has a story about the song, or already researched: nothing more to do.
+  const told = await run([
+    Response.json(session),
+    Response.json({
+      ...withArtist,
+      stories: {
+        track: [{ ...own, kind: "track" }],
+        album: [],
+        artist: [own],
+      },
+    }),
+  ], { artistId, track, song });
+  const researched = await run([
+    Response.json(session),
+    Response.json(withArtist),
+    new Response(null, { status: 409 }),
+  ], { artistId, track, song });
+  if (
+    told.data.outcome !== "covered" || told.requests.length !== 2 ||
+    researched.data.outcome !== "covered" || researched.tasks !== 0
+  ) throw Error("A covered song was researched");
+
+  // With no stories of their own, the artist comes first: the usual request, with no body.
+  const artistFirst = await run([
+    Response.json(session),
+    Response.json(empty),
+    Response.json({ status: "ok", jobId, alreadyRunning: true }, {
+      status: 202,
+    }),
+  ], { artistId, track, song });
+  if (
+    artistFirst.data.outcome !== "busy" ||
+    artistFirst.requests[2].body !== null
+  ) throw Error("The song went before the artist");
+
+  // A job already running, and the day's limit, are reported as they are for an artist.
+  const busy = await run([
+    Response.json(session),
+    Response.json({ ...withArtist, generating: true }),
+  ], { artistId, track, song });
+  const limited = await run([
+    Response.json(session),
+    Response.json(withArtist),
+    new Response(null, { status: 429 }),
+  ], { artistId, track, song });
+  if (busy.data.outcome !== "busy" || limited.data.outcome !== "limited") {
+    throw Error("Unexpected outcome");
   }
 });

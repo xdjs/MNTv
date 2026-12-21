@@ -21,7 +21,7 @@ export const SONG_RESEARCH_MAX = 3;
  */
 export async function followSharedSong(
   initial: StoryFeed, signal: AbortSignal, apply: (next: StoryFeed) => void,
-  memory: SongMemory, submit?: Submit, link?: Link,
+  memory: SongMemory, submit?: Submit, link?: Link, quiet = false,
 ) {
   const shared = initial.shared;
   if (!shared || signal.aborted) return;
@@ -53,7 +53,8 @@ export async function followSharedSong(
     if (ask.length && !initial.stories.length) apply({ ...keep, stories: [], generating: false, research: "starting" });
     const outcomes = await Promise.all(ask.map(id =>
       withStoryDeadline(signal, child => submit!(id, child)).catch(() => null)));
-    if (signal.aborted) return;
+    // `quiet`: the song's own follower is polling this same feed.
+    if (signal.aborted || quiet) return;
     const started = outcomes.some(outcome => outcome === "queued" || outcome === "busy" || outcome === "covered");
     if (!started && !initial.generating) {
       // Nothing is being written. With nothing to show, say why for the first artist.

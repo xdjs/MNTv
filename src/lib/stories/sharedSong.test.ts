@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { readStories, type StoryRequest } from "./reader";
+import { namesSong, readStories, type StoryRequest } from "./reader";
 
 const uuid = (n: number) => `aaaaaaaa-0000-4000-8000-00000000000${n}`;
 const sp = (n: number) => String(n).repeat(22);
@@ -124,4 +124,59 @@ it("treats another artist's unreadable feed as unknown: no research is owed for 
   const result = await readStories({ ...request, others: request.others!.slice(0, 1) }, signal);
   expect(result.shared?.uncovered).toEqual([]);
   expect(result.stories.map(s => s.headline)).toEqual([k1.headline]);
+});
+
+it("puts stories that name the song being played first, from any of its artists", async () => {
+  const k1 = story("Kygo learned piano at six");
+  const kSong = story("Kygo cut “Before You Know It” in one night");
+  const aSong = story("Ava Max rewrote a verse", { text: "She changed Before You Know It the week it came out." });
+  const lower = story("Ava Max said she saw it coming before you know it");
+  serve({ [uuid(1)]: feed(uuid(1), [k1, kSong]), [uuid(2)]: feed(uuid(2), [lower, aSong]) });
+  const result = await readStories({ ...request, track: "Before You Know It (feat. Ava Max)", others: request.others!.slice(0, 1) }, signal);
+  expect(result.stories.map(s => [s.headline, s.song ? "song" : s.about])).toEqual([
+    [kSong.headline, "song"], [aSong.headline, "song"], [k1.headline, "Kygo"], [lower.headline, "Ava Max"],
+  ]);
+});
+
+it("keeps every artist's stories labelled when the song has its own story", async () => {
+  const song = story("They cut it live", { kind: "track" });
+  const k1 = story("Kygo learned piano at six"), k2 = story("Kygo signed unheard");
+  const made = story("Kygo wrote a chorus with Ava Max");
+  const a1 = story("Ava Max cut her own hair");
+  serve({
+    [uuid(1)]: { status: "ok", artistId: uuid(1), generating: false, stories: { track: [song], album: [], artist: [k1, made, k2] } },
+    [uuid(2)]: feed(uuid(2), [a1]),
+  });
+  const result = await readStories({ ...request, others: request.others!.slice(0, 1) }, signal);
+  expect(result.stories.map(s => [s.headline, s.song ? "song" : s.together ? "together" : s.about])).toEqual([
+    [song.headline, "song"], [made.headline, "together"],
+    [k1.headline, "Kygo"], [a1.headline, "Ava Max"], [k2.headline, "Kygo"],
+  ]);
+});
+
+it("names a song only when a story really does", () => {
+  const says = (text: string, title: string, artists: string[] = []) => namesSong(text, title, artists);
+  // More than one word, capitals as written, or anything in quotation marks.
+  expect(says("Kygo cut Remind Me to Forget in a day", "Remind Me to Forget")).toBe(true);
+  expect(says("Marshmello wrote “Alone” after moving", "Alone")).toBe(true);
+  expect(says("Billie recorded 'bad guy' at home", "bad guy")).toBe(true);
+  expect(says("Fleetwood Mac played “Don’t Stop” twice", "Don't Stop")).toBe(true);
+  // A one-word or lowercase title is an ordinary word unless it is quoted.
+  expect(says("He was happier after leaving the label", "happier")).toBe(false);
+  expect(says("Stay tuned, the band said", "Stay")).toBe(false);
+  expect(says("One night in Bergen he wrote it", "One")).toBe(false);
+  expect(says("she is a bad guy in the video", "bad guy")).toBe(false);
+  expect(says("Kygo will remind me to forget it", "Remind Me to Forget")).toBe(false);
+  // A song named after its artist names nothing.
+  expect(says("Kygo learned piano at six", "Kygo", ["Kygo"])).toBe(false);
+  expect(says("They played “Kygo” last", "Kygo", ["Kygo"])).toBe(false);
+});
+
+it("never leads with a recommendation as the song's story", async () => {
+  const tip = story("Fans of “Before You Know It” should hear Sigala", { kind: "discovery" });
+  const a1 = story("Ava Max cut her own hair");
+  const k1 = story("Kygo learned piano at six");
+  serve({ [uuid(1)]: feed(uuid(1), [k1]), [uuid(2)]: feed(uuid(2), [a1, tip]) });
+  const result = await readStories({ ...request, others: request.others!.slice(0, 1) }, signal);
+  expect(result.stories.some(s => s.song)).toBe(false);
 });

@@ -108,7 +108,9 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
     ? (found?.others ?? []).filter(other => names(item.name, other.name) || mentions(item.title, other.name))
     : credited.filter(artist => artist.id !== credit.id)
   ).slice(0, MAX_OTHERS).map(other => ({ provider: "spotify" as const, id: other.id, name: other.name }));
-  const shared = { ...(others.length ? { others } : {}), ...(song && others.length ? { song } : {}) };
+  // The song on Spotify goes with the request: it is what lets Music Nerd check a song
+  // before researching it, and link what the song's artists share.
+  const shared = { ...(others.length ? { others } : {}), ...(song ? { song } : {}) };
   // Apple adds these to the album name. Music Nerd's album titles have neither.
   if (found) return { credit, track: item.title, album: item.album.replace(/ - (Single|EP)$/, ""), ...shared };
   // App Remote gives one primary artist, not the full credits. For a song
