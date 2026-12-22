@@ -126,7 +126,7 @@ async function loadSeedJson<T>(fileName: string): Promise<T | null> {
   if (!loader) return null;
   const mod = await loader();
   // Vite may wrap the default export in { default: ... } for JSON
-  return ((mod as any).default ?? mod) as T;
+  return ("default" in mod ? mod.default : mod) as T;
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────

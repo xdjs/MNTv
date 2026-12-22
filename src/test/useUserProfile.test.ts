@@ -132,7 +132,7 @@ describe("getStoredProfile legacy-key migration", () => {
     expect(profile?.artistIds).toEqual({ Radiohead: "sp-1" });
     expect(profile?.trackImages).toEqual([{ title: "Karma Police", artist: "Radiohead", imageUrl: "kp.jpg" }]);
     // Legacy keys are dropped from the in-memory profile
-    expect((profile as Record<string, unknown>)?.spotifyTopArtists).toBeUndefined();
+    expect(profile).not.toHaveProperty("spotifyTopArtists");
   });
 
   it("prefers new keys when both legacy and new are present", () => {
