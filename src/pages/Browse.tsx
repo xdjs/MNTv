@@ -1,3 +1,4 @@
+import { DEMO_TILES } from "@/data/demoRecording";
 import { stagingTracks } from "@/lib/stories/stagingCatalog";
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { useState, useCallback, useEffect, useRef } from "react";
@@ -64,50 +65,7 @@ export default function Browse() {
     readyCount: artistUpdatesReady,
   } = useArtistUpdatesContext();
 
-  const demoItems = STAGING_STORIES ? stagingTracks(profile?.streamingService === "Apple Music") : [
-    {
-      id: "demo-around-the-world",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b2738ac778cc7d88779f74d33311",
-      title: "Around the World",
-      subtitle: "Daft Punk",
-      href: "/listen/demo-around-the-world?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b2738ac778cc7d88779f74d33311",
-    },
-    {
-      id: "demo-weird-fishes",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b273de3c04b5fc750b68899b20a9",
-      title: "Weird Fishes/Arpeggi",
-      subtitle: "Radiohead",
-      href: "/listen/demo-weird-fishes?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b273de3c04b5fc750b68899b20a9",
-    },
-    {
-      id: "demo-oms-at-play",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b27305b43e15352510b1b9c9a5a5",
-      title: "Oms at Play",
-      subtitle: "Pete Rango",
-      href: "/listen/demo-oms-at-play?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b27305b43e15352510b1b9c9a5a5",
-    },
-    {
-      id: "demo-slack",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b273e9c4a69ecd5c43229cfd03f3",
-      title: "SLACK",
-      subtitle: "Jamee Cornelia",
-      href: "/listen/demo-slack?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b273e9c4a69ecd5c43229cfd03f3",
-    },
-    {
-      id: "demo-humble",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b2738b52c6b9bc4e43d873869699",
-      title: "HUMBLE.",
-      subtitle: "Kendrick Lamar",
-      href: "/listen/demo-humble?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b2738b52c6b9bc4e43d873869699",
-    },
-    {
-      id: "demo-bad-guy",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b27350a3147b4edd7701a876c6ce",
-      title: "bad guy",
-      subtitle: "Billie Eilish",
-      href: "/listen/demo-bad-guy?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b27350a3147b4edd7701a876c6ce",
-    },
-  ];
+  const demoItems = STAGING_STORIES ? stagingTracks(profile?.streamingService === "Apple Music") : DEMO_TILES;
 
   // Total tile rows (personalized + demo)
   const totalRows = allRows.length + 1;
@@ -344,7 +302,7 @@ export default function Browse() {
           />
         ))}
 
-        {/* Demo Tracks — hardcoded for live demos */}
+        {/* Demo Tracks */}
         <TileRow
           label="Demo Tracks"
           items={demoItems}
