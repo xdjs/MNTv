@@ -9,5 +9,6 @@ import { AppleMusic } from "./appleMusic";
 export function skipAppleNext(playing: () => string | undefined, pick: () => void, waitMs = 2500) {
   const before = playing();
   AppleMusic.skipNext().catch(() => {});
-  setTimeout(() => { if (playing() === before) pick(); }, waitMs);
+  const timer = setTimeout(() => { if (before && playing() === before) pick(); }, waitMs);
+  return () => clearTimeout(timer);
 }

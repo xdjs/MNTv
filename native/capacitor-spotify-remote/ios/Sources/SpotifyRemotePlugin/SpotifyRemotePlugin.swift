@@ -1,13 +1,4 @@
-// PROTOTYPE — Spotify App Remote bridge for the MNTV iOS shell.
-//
-// The web app talks to the Spotify app on the phone through this plugin.
-// There is no Spotify login with MNTV: the Spotify app approves MNTV and
-// hands back an App Remote token via the mntv-proto:// redirect.
-//
-// JS surface (see src/lib/native/spotifyRemote.ts):
-//   configure, isSpotifyInstalled, play, pause, resume, skipNext,
-//   skipPrevious, seek, getState, openInSpotify, showGetSpotify, disconnect
-// Events: "playerState", "connection", "capabilities"
+// App Remote bridge for the iOS shell. See src/lib/native/spotifyRemote.ts.
 
 import Foundation
 import UIKit
@@ -28,6 +19,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "skipNext", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "skipPrevious", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "seek", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getTrackCredit", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openInSpotify", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "showGetSpotify", returnType: CAPPluginReturnPromise),
@@ -55,8 +47,6 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
-    // MARK: - JS methods
-
     @objc func configure(_ call: CAPPluginCall) {
         guard let clientId = call.getString("clientId"),
               let redirect = call.getString("redirectUri"),
@@ -76,9 +66,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 self.appRemote = remote
             }
             let hasToken = self.appRemote?.connectionParameters.accessToken != nil
-            // A saved token lets us try a quiet connect. It only works when
-            // the Spotify app is already running; otherwise the first play
-            // tap does the app switch.
+            // A running Spotify app can reconnect quietly.
             if hasToken { self.wantsConnection = true; self.appRemote?.connect() }
             call.resolve(["hasToken": hasToken, "installed": self.spotifyInstalled()])
         }
@@ -88,9 +76,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async { call.resolve(["installed": self.spotifyInstalled()]) }
     }
 
-    /// Plays a Spotify URI. Connected → plays in place. Not connected →
-    /// switches to the Spotify app, which approves MNTV (first time) and
-    /// starts the song, then returns via the redirect.
+    /// Connected playback stays in MNTV. Otherwise Spotify handles approval and redirects.
     @objc func play(_ call: CAPPluginCall) {
         let uri = call.getString("uri") ?? ""
         DispatchQueue.main.async {
@@ -132,6 +118,18 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func seek(_ call: CAPPluginCall) {
         let ms = call.getInt("positionMs") ?? 0
         withPlayer(call) { $0.seek(toPosition: ms, callback: self.done(call)) }
+    }
+
+    @objc func getTrackCredit(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let uri = call.getString("uri"), let remote = self.appRemote, remote.isConnected,
+                  SpotifyTrackCredit.matches(uri, self.lastState),
+                  let token = remote.connectionParameters.accessToken, !token.isEmpty,
+                  let track = try? await SpotifyTrackCredit.read(uri, token: token),
+                  remote.isConnected, SpotifyTrackCredit.matches(uri, self.lastState)
+            else { call.resolve(); return }
+            call.resolve(track)
+        }
     }
 
     @objc func getState(_ call: CAPPluginCall) {

@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { AppleMusic } from "./appleMusic";
+import { isNativeApp } from "./spotifyRemote";
 
 export type NativeService = "Spotify" | "Apple Music";
 
@@ -21,6 +23,9 @@ export function readChosenService(): NativeService | null {
 }
 
 export function saveChosenService(service: NativeService) {
+  if (service === "Spotify" && readChosenService() === "Apple Music" && isNativeApp()) {
+    void AppleMusic.stopOwned().catch(() => {});
+  }
   active = service;
   try { localStorage.setItem(KEY, service); } catch { /* In-memory choice still works. */ }
   window.dispatchEvent(new Event(CHANGE));

@@ -22,3 +22,12 @@ it("moves to the song the player has queued, and picks one only when nothing fol
   await vi.advanceTimersByTimeAsync(3000);
   expect(pick).toHaveBeenCalledTimes(1);
 });
+
+it("cancels an old fallback when the listener skips again or leaves", async () => {
+  const pick = vi.fn();
+  const cancel = skipAppleNext(() => "apple:song:1", pick);
+  cancel();
+  skipAppleNext(() => undefined, pick);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(pick).not.toHaveBeenCalled();
+});

@@ -133,7 +133,8 @@ export class AppRemotePlaybackEngine implements PlaybackEngine {
     // Keep the report so a late initial snapshot cannot reattach the old song.
     if (!isNativeSong(s)) {
       this.opts.onSpotifyStateTrack?.(null);
-      this.stateListeners.forEach(cb => cb({ isPlaying: false, currentTime: 0, duration: 0 }));
+      this.stateListeners.forEach(cb => cb({ isPlaying: false, currentTime: 0, duration: 0,
+        unavailableItem: !!(s.isAd || s.isEpisode || s.uri) }));
       return;
     }
     if (this.pending && s.uri === this.pending.uri) this.pending = null;

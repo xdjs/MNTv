@@ -1,13 +1,5 @@
-// PROTOTYPE — PlaybackEngine backed by the Apple Music app on the phone
-// (native MusicKit / system player), mirroring AppRemotePlaybackEngine.
-//
-// Apple Music decides what plays. MNTV asks it to play a song, then follows
-// whatever it reports, so a song changed inside Apple Music still gets the
-// right stories: Listen's external-track effect navigates on
-// onSpotifyStateTrack (named for Spotify, used for both services).
-//
-// Never pauses the listener's music on its own: stop() is a no-op, and
-// Apple Music continues its own queue.
+// MNTV starts its own MusicKit queue and follows external Apple Music
+// changes. Navigation must not interrupt either player.
 import { appleFollow, appleFollowAlbum } from "@/lib/native/applePlayFollow";
 import type { PluginListenerHandle } from "@capacitor/core";
 import type { PlaybackEngine, PlaybackState } from "./types";
@@ -78,6 +70,8 @@ export class AppleNativePlaybackEngine implements PlaybackEngine {
     try {
       await AppleMusic.play({ uri: trackUri, then: appleFollow(), album: appleFollowAlbum() });
     } catch (err) {
+      if (this.disposed || this.lastUri !== trackUri) return;
+      if (this.state?.uri === trackUri && !this.state.isPaused) return;
       this.opts.onError?.(err instanceof Error ? err.message : "Apple Music couldn't play this song.");
     }
   }
@@ -113,7 +107,8 @@ export class AppleNativePlaybackEngine implements PlaybackEngine {
     // Keep the report so a late initial snapshot cannot reattach the old song.
     if (!isNativeSong(s)) {
       this.opts.onSpotifyStateTrack?.(null);
-      this.stateListeners.forEach(cb => cb({ isPlaying: false, currentTime: 0, duration: 0 }));
+      this.stateListeners.forEach(cb => cb({ isPlaying: false, currentTime: 0, duration: 0,
+        unavailableItem: !!(s.id || s.title || s.artist) }));
       return;
     }
     if (!previous || !isNativeSong(previous) || previous.uri !== s.uri ||

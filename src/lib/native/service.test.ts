@@ -1,7 +1,12 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+const stopOwned = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("./appleMusic", () => ({ AppleMusic: { stopOwned } }));
+vi.mock("./spotifyRemote", () => ({ isNativeApp: () => true }));
+
 afterEach(() => {
+  stopOwned.mockClear();
   cleanup();
   vi.restoreAllMocks();
   vi.resetModules();
@@ -41,4 +46,15 @@ it("uses remembered choices on launch and tolerates unavailable storage", async 
   service.setSkippedLogin(true);
   expect(service.readChosenService()).toBe("Spotify");
   expect(service.hasSkippedLogin()).toBe(true);
+});
+
+it("stops just MNTV's Apple queue on a change of provider", async () => {
+  const service = await import("./service");
+  service.saveChosenService("Spotify");
+  service.saveChosenService("Apple Music");
+  service.saveChosenService("Apple Music");
+  expect(stopOwned).not.toHaveBeenCalled();
+  service.saveChosenService("Spotify");
+  service.saveChosenService("Spotify");
+  expect(stopOwned).toHaveBeenCalledOnce();
 });

@@ -75,9 +75,10 @@ it.each([
     expect(credit).toHaveBeenLastCalledWith(expect.objectContaining({ spotifyUri: song.uri }));
     emit({ ...song, ...invalid, receivedAt: Date.now(), positionMs: 400 });
     expect(credit).toHaveBeenLastCalledWith(null);
-    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0 });
+    const stopped = { currentTime: 0, isPlaying: false, duration: 0, unavailableItem: !!invalid.uri };
+    expect(clock).toHaveBeenLastCalledWith(stopped);
     vi.advanceTimersByTime(1000);
-    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0 });
+    expect(clock).toHaveBeenLastCalledWith(stopped);
     emit(paused);
     expect(credit).toHaveBeenLastCalledWith(expect.objectContaining({ spotifyUri: song.uri }));
   } finally { engine.cleanup(); }
@@ -97,7 +98,9 @@ it("invalidates Apple's song when an item has no catalog URI, including a cleare
     emit({ ...paused, id: "", uri: "", isPaused: false, positionMs: 350 });
     expect(credit).toHaveBeenLastCalledWith(null);
     vi.advanceTimersByTime(1000);
-    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0 });
+    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0, unavailableItem: true });
+    emit({ ...paused, id: "", uri: "", title: "", artist: "", album: "" });
+    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0, unavailableItem: false });
     emit(paused);
     expect(credit).toHaveBeenLastCalledWith(expect.objectContaining({ spotifyUri: paused.uri }));
   } finally { engine.cleanup(); }

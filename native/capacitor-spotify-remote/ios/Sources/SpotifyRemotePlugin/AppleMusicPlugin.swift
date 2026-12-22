@@ -1,21 +1,6 @@
-// PROTOTYPE — native Apple Music bridge for the MNTV iOS shell.
-//
-// Music plays in the Apple Music app (the system player), the way Spotify
-// songs play in Spotify: it keeps going when MNTV closes, and MNTV follows
-// whatever is playing.
-//
-// Two layers, so the basics work even before the MusicKit app service is
-// enabled for this app ID:
-//   - Playback, controls and "now playing" use MPMusicPlayerController
-//     (needs only the listener's permission).
-//   - "Recently played" and Apple's picks use MusicKit's personal requests,
-//     which also need the MusicKit service on the app ID.
-//
-// JS surface (see src/lib/native/appleMusic.ts):
-//   getStatus, authorize, play, pause, resume, skipNext, skipPrevious,
-//   seek, getState, getRecommended
-// Events: "playerState"
-
+// Selections made in MNTV use MusicKit's application queue. Observe the
+// Music app separately so external listening can still drive the stories.
+// See src/lib/native/appleMusic.ts for the Capacitor contract.
 import Foundation
 import UIKit
 import StoreKit
@@ -31,6 +16,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "authorize", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "play", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopOwned", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pause", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "resume", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "skipNext", returnType: CAPPluginReturnPromise),
@@ -42,7 +28,8 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private let player = MPMusicPlayerController.systemMusicPlayer
     private var observing = false
-    private var playRequest = 0                           // the latest queue asked for; main thread only
+    private lazy var playback = AppleQueueController { [weak self] in self?.emitState() }
+    private var controlsApp: Bool { playback.active(systemPlaying: player.playbackState == .playing) }
     private var hadItem = false
     private var artCache: [String: String] = [:]          // store id → art URL / data URL
     private var containers: [String: Any] = [:]           // "apple:album:…" → MusicKit item, for play()
@@ -118,118 +105,59 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
         let then = call.getString("then") ?? "similar"
         let from = call.getString("album") ?? ""
 
-        if kind == "song" {
-            DispatchQueue.main.async {
-                self.playRequest += 1
-                let request = self.playRequest
-                self.player.setQueue(with: MPMusicPlayerStoreQueueDescriptor(storeIDs: [id]))
-                self.player.prepareToPlay { error in
-                    DispatchQueue.main.async {
-                        // A newer pick replaced this one: it reports for itself.
-                        guard request == self.playRequest else { call.resolve(); return }
-                        guard let error else {
-                            self.player.play()
-                            call.resolve()
-                            self.continueAfter(id, request, then, from)
-                            return
-                        }
-                        // The player often reports a loading error for a song that then
-                        // plays. Believe it only if the song is not there a moment later.
-                        self.player.play()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                            if request != self.playRequest || self.player.nowPlayingItem?.playbackStoreID == id {
-                                call.resolve()
-                                if request == self.playRequest { self.continueAfter(id, request, then, from) }
-                            } else {
-                                call.reject("Apple Music couldn't play this song: \(error.localizedDescription)")
-                            }
-                        }
-                    }
-                }
-            }
-            return
-        }
-        // Any other queue replaces a picked song and what would have followed it.
-        DispatchQueue.main.async { self.playRequest += 1 }
-
-        // Albums, playlists and stations go through MusicKit's system player.
-        Task {
-            do {
-                let queuePlayer = SystemMusicPlayer.shared
-                if let album = containers[uri] as? Album { queuePlayer.queue = [album] }
-                else if let playlist = containers[uri] as? Playlist { queuePlayer.queue = [playlist] }
-                else if let station = containers[uri] as? Station { queuePlayer.queue = [station] }
-                else if kind == "album",
-                        let album = try await MusicCatalogResourceRequest<Album>(matching: \.id, equalTo: MusicItemID(id)).response().items.first {
-                    queuePlayer.queue = [album]
-                } else if kind == "playlist",
-                          let playlist = try await MusicCatalogResourceRequest<Playlist>(matching: \.id, equalTo: MusicItemID(id)).response().items.first {
-                    queuePlayer.queue = [playlist]
-                } else {
-                    call.reject("Couldn't find that in Apple Music")
-                    return
-                }
-                try await queuePlayer.play()
-                call.resolve()
-            } catch {
-                call.reject("Apple Music couldn't play this: \(error.localizedDescription)")
-            }
-        }
-    }
-
-    /// A song picked on its own is followed by more music, the way Apple Music's autoplay
-    /// does. `then` says what: "artist" (picked on an artist's page) more by that artist,
-    /// "album" the rest of its album (`from`, the album it was picked on, when the page named
-    /// one), otherwise its station, or more by the artist without one.
-    private func continueAfter(_ id: String, _ request: Int, _ then: String, _ from: String) {
-        Task {
-            do {
-                var songRequest = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
-                songRequest.properties = [.station, .artists, .albums]
-                guard let song = try await songRequest.response().items.first else { return }
-                guard await MainActor.run(body: { request == self.playRequest }) else { return }
-                var more: [String] = []
-                if then == "album" {
-                    // The album the listener picked it from, when the page named one: Apple
-                    // files a song under one album, often not the compilation it was picked on,
-                    // and the song has another ID there, so it is found by title too.
-                    var album = from.isEmpty ? nil : try await MusicCatalogResourceRequest<Album>(
-                        matching: \.id, equalTo: MusicItemID(from)).response().items.first
-                    if album == nil { album = song.albums?.first }
-                    let tracks = Array(try await album?.with([.tracks]).tracks ?? [])
-                    let at = tracks.firstIndex { $0.id.rawValue == id }
-                        ?? tracks.firstIndex { $0.title.caseInsensitiveCompare(song.title) == .orderedSame }
-                    if let at { more = tracks[(at + 1)...].map { $0.id.rawValue } }
-                } else if then != "artist", let station = song.station {
-                    do {
-                        try await SystemMusicPlayer.shared.queue.insert(station, position: .tail)
-                        return
-                    } catch {}
-                }
-                if more.isEmpty, then != "album", let artist = try await song.artists?.first?.with([.topSongs]) {
-                    more = Array((artist.topSongs ?? []).map { $0.id.rawValue }.filter { $0 != id }.prefix(25))
-                }
-                guard !more.isEmpty else { return }
-                let ids = more
-                await MainActor.run {
-                    guard request == self.playRequest else { return }
-                    self.player.append(MPMusicPlayerStoreQueueDescriptor(storeIDs: ids))
-                }
-            } catch {}
-        }
-    }
-
-    @objc func pause(_ call: CAPPluginCall) { DispatchQueue.main.async { self.player.pause(); call.resolve() } }
-    @objc func resume(_ call: CAPPluginCall) { DispatchQueue.main.async { self.player.play(); call.resolve() } }
-    @objc func skipNext(_ call: CAPPluginCall) { DispatchQueue.main.async { self.player.skipToNextItem(); call.resolve() } }
-    @objc func skipPrevious(_ call: CAPPluginCall) { DispatchQueue.main.async { self.player.skipToPreviousItem(); call.resolve() } }
-
-    @objc func seek(_ call: CAPPluginCall) {
-        let ms = call.getDouble("positionMs") ?? 0
         DispatchQueue.main.async {
-            self.player.currentPlaybackTime = ms / 1000
+            self.startObserving()
+            self.playback.start(kind: kind, id: id, then: then, from: from, cached: self.containers[uri]) { error in
+                if let error { call.reject(error) } else { call.resolve() }
+            }
+        }
+    }
+
+    @objc func stopOwned(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.playback.stopOwned()
             call.resolve()
             self.emitState()
+        }
+    }
+
+    @objc func pause(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            _ = self.controlsApp
+            if !self.playback.pauseIfOwned() { self.player.pause() }
+            call.resolve()
+            self.emitState()
+        }
+    }
+
+    @objc func resume(_ call: CAPPluginCall) {
+        control(call, app: { try await $0.play() }, system: { $0.play() })
+    }
+
+    @objc func skipNext(_ call: CAPPluginCall) {
+        control(call, app: { try await $0.skipToNextEntry() }, system: { $0.skipToNextItem() })
+    }
+
+    @objc func skipPrevious(_ call: CAPPluginCall) {
+        control(call, app: { try await $0.skipToPreviousEntry() }, system: { $0.skipToPreviousItem() })
+    }
+
+    @objc func seek(_ call: CAPPluginCall) {
+        let seconds = max(0, (call.getDouble("positionMs") ?? 0) / 1000)
+        control(call, app: { $0.playbackTime = seconds }, system: { $0.currentPlaybackTime = seconds })
+    }
+
+    private func control(_ call: CAPPluginCall, app: @escaping @MainActor (ApplicationMusicPlayer) async throws -> Void,
+                         system: @escaping (MPMusicPlayerController) -> Void) {
+        Task { @MainActor in
+            do {
+                if controlsApp { try await app(playback.player) }
+                else { system(player) }
+                call.resolve()
+            } catch {
+                call.reject("Apple Music couldn’t complete this action.")
+            }
+            emitState()
         }
     }
 
@@ -287,6 +215,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func currentState() -> [String: Any]? {
+        if controlsApp { return appleQueueState(playback.player) }
         guard let item = player.nowPlayingItem else { return nil }
         let id = item.playbackStoreID
         var state: [String: Any] = [
@@ -334,7 +263,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve(["sections": []])
             return
         }
-        Task {
+        Task { @MainActor in
             var sections: [[String: Any]] = []
             var errors: [String] = []
             do {

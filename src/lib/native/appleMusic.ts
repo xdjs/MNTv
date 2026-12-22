@@ -1,4 +1,4 @@
-// PROTOTYPE — JS side of the native Apple Music bridge (iOS shell only).
+// JS side of the native Apple Music bridge (iOS shell only).
 // Native code: native/capacitor-spotify-remote/ios/Sources/SpotifyRemotePlugin/AppleMusicPlugin.swift
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import type { RemoteContentSection } from "./spotifyRemote";
@@ -34,6 +34,8 @@ interface AppleMusicPlugin {
   authorize(): Promise<AppleMusicStatus>;
   /** `then`: what follows a song picked on its own (see applePlayFollow). `album`: the album it was picked from. */
   play(o: { uri: string; then?: AppleFollow; album?: string }): Promise<void>;
+  /** Leave the Music app untouched when switching services. */
+  stopOwned(): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
   skipNext(): Promise<void>;
