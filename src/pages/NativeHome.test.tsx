@@ -115,7 +115,7 @@ it("offers the API switch in Profile in the internal build only", async () => {
   build.internal = true;
   renderHome();
   await tap(/^Profile$/);
-  expect(screen.getByText("Staging · musicnerd-api-staging.vercel.app")).toBeVisible();
+  expect(screen.getByText("Staging · musicnerd-api-staging.vercel.app · Playback can request research")).toBeVisible();
 });
 
 it("resumes a paused song when it is picked from a row, leaves a playing one alone, and has no now-playing card", async () => {
