@@ -122,7 +122,7 @@ it("waits out another song's job for the same artist, then asks for this one", a
 });
 
 it("uses up the ask only when the relay answered, and leaves the feed alone when there is nothing to do", async () => {
-  for (const outcome of ["covered", "limited", "disabled"] as const) {
+  for (const outcome of ["limited", "disabled"] as const) {
     const apply = vi.fn();
     const mine = new Set<string>();
     const initial = feed();

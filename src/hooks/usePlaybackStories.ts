@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { makeTimestamp } from "./useAINuggets";
 import { playbackRequest, type PlayingTrack } from "@/lib/stories/playback";
-import { storyStatus } from "@/lib/stories/storyStatus";
+import { nextStoryResult, storyStatus } from "@/lib/stories/storyStatus";
 import { followEmptyFeed } from "@/lib/stories/followEmptyFeed";
 import { followSharedSong, type SongMemory } from "@/lib/stories/followSharedSong";
 import { followSongGap, songGapKey } from "@/lib/stories/followSongGap";
@@ -47,12 +47,10 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
       if (!request || signal.aborted) return { stories: [], generating: false, unmatched: true };
       return readStories(request, signal);
     }, (feed, signal) => {
-      const publish = (value: Snapshot["feed"]) => setSnapshot(previous => {
-        // Pausing rechecks the feed. An idle GET is not a correction of a
-        // just-rejected submission. New work or a returned story supersedes it.
+      const publish = (next: Snapshot["feed"]) => setSnapshot(previous => {
         const prior = previous?.key === key ? previous.feed : undefined;
-        if (value?.gap && !value.generating && !value.research && !value.limited && !value.delayed &&
-          (prior?.research === "failed" || prior?.research === "finished" || prior?.research === "disabled" || prior?.limited)) {
+        const value = nextStoryResult(prior, next);
+        if (prior && value === prior) {
           return previous;
         }
         return { key, feed: value };

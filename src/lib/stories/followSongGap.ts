@@ -34,6 +34,7 @@ export async function followSongGap(
   let writing = initial.generating;
   try {
     for (let round = 0; round < 2; round++) {
+      let recheck = false;
       if (!writing) {
         if (!submit || asked.has(key)) return;
         const outcome = await withStoryDeadline(signal, child =>
@@ -41,12 +42,14 @@ export async function followSongGap(
         if (signal.aborted) return;
         // Another job has the artist: follow it, and ask again when it is done.
         if (outcome !== "busy" && outcome !== null) asked.add(key);
-        if (outcome !== "queued" && outcome !== "busy") return;
-        apply({ ...initial, generating: true });
+        if (outcome === "disabled" || outcome === "limited") return;
+        // A listener may have finished first, or the response may have been lost.
+        recheck = outcome === "covered" || outcome === null;
+        if (!recheck) apply({ ...initial, generating: true });
       }
       let current: StoryFeed = initial;
       for (let poll = 0; poll < 30; poll++) {
-        await waitForStoryPoll(signal, poll < 12 ? 5000 : 10000);
+        if (!recheck || poll > 0) await waitForStoryPoll(signal, poll < 12 ? 5000 : 10000);
         if (signal.aborted) return;
         current = await withStoryDeadline(signal, gap.refresh);
         if (signal.aborted) return;
@@ -75,7 +78,7 @@ export async function followSongGap(
         if (!current.generating) break;
       }
       // Done, unless the job that just ended was not this song's and the song is still owed.
-      if (current.generating || !current.songGap || asked.has(key)) return;
+      if (recheck || current.generating || !current.songGap || asked.has(key)) return;
       writing = false;
     }
   } catch { /* the stories already on screen stay */ }
