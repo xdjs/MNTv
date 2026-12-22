@@ -1,3 +1,4 @@
+import { skipAppleNext } from "@/lib/native/skipAppleNext";
 import { useLasting } from "@/hooks/useLasting";
 import StoryResearchStatus from "@/components/StoryResearchStatus";
 import { resolveCompanionShortId } from "@/lib/resolveCompanionShortId";
@@ -358,10 +359,17 @@ export default function Listen() {
     navigate(prev);
   }, [navigate, player]);
 
+  const nativeUriRef = useRef<string | undefined>(undefined);
+  nativeUriRef.current = player.spotifyStateTrack?.spotifyUri;
   const handleNext = useCallback(() => {
+    // The iPhone's Apple Music player has the next song queued; this page follows it there.
+    if (isNativeApp() && isAppleMusicUser) {
+      skipAppleNext(() => nativeUriRef.current, () => { isNavigatingRef.current = true; navigateToRelated(); });
+      return;
+    }
     isNavigatingRef.current = true;
     navigateToRelated();
-  }, [navigateToRelated]);
+  }, [navigateToRelated, isAppleMusicUser]);
 
   const handleTrackEnd = useCallback(() => {
     if (!STAGING_STORIES && track) player.markTrackCompleted(`${track.artist}::${track.title}`);
