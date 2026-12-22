@@ -13,7 +13,6 @@ import { sanitizeRedirect } from "@/lib/routeUtils";
 import { initiateAppleMusicAuth, fetchAppleMusicTaste } from "@/hooks/useAppleMusicAuth";
 import { useAppleMusicToken } from "@/hooks/useAppleMusicToken";
 import { useSpotifyPostSigninSync } from "@/hooks/useSpotifyPostSigninSync";
-import { ensureSupabaseSession } from "@/lib/ensureSupabaseSession";
 import SpotifySyncingOverlay from "@/components/SpotifySyncingOverlay";
 import { usePreGenGate, PREGEN_GATE_STORAGE_KEY, PREGEN_GATE_EVENT } from "@/contexts/PreGenGateContext";
 import { STORY_DEPTH } from "@/lib/storyDepth";
@@ -316,28 +315,18 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
     }
   };
 
+  const appleAttempt = useRef<AbortController>();
+  useEffect(() => () => appleAttempt.current?.abort(), []);
+
   const handleConnectAppleMusic = async () => {
+    if (appleAttempt.current) return;
+    const attempt = new AbortController();
+    appleAttempt.current = attempt;
     setAppleMusicConnecting(true);
     setAppleMusicError(null);
     try {
-      // Seed a real Supabase session first. Spotify users get one from
-      // signInWithSpotify(); Apple Music users go through
-      // signInAnonymously() so every connected user has an auth.uid().
-      // Without this, the session-based route gate (src/routes.tsx)
-      // would lock Apple Music users out, and nugget_history writes
-      // would keep failing RLS silently (auth.uid() null). Idempotent —
-      // if the user already has a Supabase session from an earlier
-      // connect, this returns it without creating another anon user.
-      try {
-        await ensureSupabaseSession();
-      } catch (sessionErr) {
-        console.error("ensureSupabaseSession failed on Apple Music connect:", sessionErr);
-        setAppleMusicError("Couldn't start your session. Try again?");
-        setAppleMusicConnecting(false);
-        return;
-      }
-
-      const musicUserToken = await initiateAppleMusicAuth();
+      const musicUserToken = await initiateAppleMusicAuth(attempt.signal);
+      if (attempt.signal.aborted) return;
       if (musicUserToken) {
         setAppleMusicConnected(true);
 
@@ -348,6 +337,7 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
         // completes, but we hold on this screen with a warning and a
         // Continue button so the user understands why Browse starts sparse.
         const taste = await fetchAppleMusicTaste(musicUserToken);
+        if (attempt.signal.aborted) return;
         if (taste) {
           setPendingTopArtists(taste.topArtists);
           setPendingTopTracks(taste.topTracks);
@@ -365,14 +355,14 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
         }
       } else {
         // Null return = popup cancelled, SDK load failure, or dev token fetch failed.
-        // initiateAppleMusicAuth logs the specific cause; surface a generic hint here.
         setAppleMusicError("Couldn't connect to Apple Music. Try again?");
       }
-    } catch (e) {
-      console.error("Apple Music auth error:", e);
+    } catch {
+      if (attempt.signal.aborted) return;
       setAppleMusicError("Apple Music connection failed. Check your connection and try again.");
     } finally {
-      setAppleMusicConnecting(false);
+      appleAttempt.current = undefined;
+      if (!attempt.signal.aborted) setAppleMusicConnecting(false);
     }
   };
 
@@ -483,7 +473,7 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
                     {/* Spotify — connect or show connected */}
                     {!pendingTopArtists ? (
                       <>
-                        <button onClick={handleConnectSpotify} disabled={spotifyConnecting || spotifySyncing} className="flex items-center gap-4 w-full rounded-2xl border bg-foreground/5 px-5 py-4 text-left font-semibold text-foreground transition-all duration-200 disabled:opacity-70 disabled:cursor-not-allowed border-green-500/40 hover:border-green-500 hover:shadow-[0_0_20px_rgba(34,197,94,0.3)]">
+                        <button onClick={handleConnectSpotify} disabled={spotifyConnecting || spotifySyncing || appleMusicConnecting} className="flex items-center gap-4 w-full rounded-2xl border bg-foreground/5 px-5 py-4 text-left font-semibold text-foreground transition-all duration-200 disabled:opacity-70 disabled:cursor-not-allowed border-green-500/40 hover:border-green-500 hover:shadow-[0_0_20px_rgba(34,197,94,0.3)]">
                           <img src={spotifyLogo} alt="Spotify" className="w-8 h-8 object-contain" />
                           <span className="flex-1">Spotify</span>
                           {spotifyConnecting ? <Spinner className="h-4 w-4 text-green-400" /> : <span className="text-xs text-muted-foreground">Connect</span>}
@@ -546,7 +536,7 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
                     {/* Apple Music — connect or show connected */}
                     {!appleMusicConnected ? (
                       <div className="w-full">
-                        <button onClick={handleConnectAppleMusic} disabled={appleMusicConnecting} className="flex items-center gap-4 w-full rounded-2xl border bg-foreground/5 px-5 py-4 text-left font-semibold text-foreground transition-all duration-200 disabled:opacity-70 border-pink-500/40 hover:border-pink-500 hover:shadow-[0_0_20px_rgba(236,72,153,0.3)]">
+                        <button onClick={handleConnectAppleMusic} disabled={appleMusicConnecting || spotifyConnecting || spotifySyncing} className="flex items-center gap-4 w-full rounded-2xl border bg-foreground/5 px-5 py-4 text-left font-semibold text-foreground transition-all duration-200 disabled:opacity-70 border-pink-500/40 hover:border-pink-500 hover:shadow-[0_0_20px_rgba(236,72,153,0.3)]">
                           <span className="text-2xl">🎵</span>
                           <span className="flex-1">Apple Music</span>
                           {appleMusicConnecting ? <Spinner className="h-4 w-4 text-pink-400" /> : <span className="text-xs text-muted-foreground">Connect</span>}
