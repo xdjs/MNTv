@@ -8,6 +8,7 @@ export interface ExternalTrack {
   albumArtUrl: string;
   spotifyUri: string;
   artistUri?: string;
+  artistNames?: string[];
   isPlaying: boolean;
   progressMs: number;
   durationMs: number;
@@ -78,7 +79,7 @@ export function useCurrentlyPlaying({ suppressPolling, ownDeviceId }: Options = 
       if (pollId !== polls.current.latest) return;
 
       // Not a track (could be podcast, ad, etc.)
-      if (data.currently_playing_type !== "track" || !data.item) {
+      if (data.currently_playing_type !== "track" || !/^spotify:track:[a-zA-Z0-9]+$/.test(data.item?.uri)) {
         setExternalTrack(null);
         return;
       }
@@ -97,6 +98,7 @@ export function useCurrentlyPlaying({ suppressPolling, ownDeviceId }: Options = 
         album: track.album?.name || "",
         albumArtUrl: track.album?.images?.[0]?.url || "",
         spotifyUri: track.uri || "",
+        artistNames: track.artists?.map((a: { name: string }) => a.name),
         artistUri: track.artists?.length === 1 ? track.artists[0].uri : undefined,
         isPlaying: data.is_playing ?? false,
         progressMs: data.progress_ms ?? 0,

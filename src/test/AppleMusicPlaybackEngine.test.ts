@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Capture event listeners registered on the MusicKit instance
-const eventListeners = new Map<string, Function>();
+const eventListeners = new Map<string, (event: unknown) => void>();
 
 const mockMusic = {
   developerToken: "dev",
@@ -22,7 +22,7 @@ const mockMusic = {
   skipToNextItem: vi.fn(),
   skipToPreviousItem: vi.fn(),
   setQueue: vi.fn().mockResolvedValue(undefined),
-  addEventListener: vi.fn((event: string, cb: Function) => {
+  addEventListener: vi.fn((event: string, cb: (event: unknown) => void) => {
     eventListeners.set(event, cb);
   }),
   removeEventListener: vi.fn(),
@@ -48,9 +48,6 @@ vi.stubGlobal("MusicKit", {
   },
 });
 
-// Short-circuit the SDK script loader by pretending it's already loaded
-(window as any).MusicKit = (window as any).MusicKit || globalThis.MusicKit;
-
 import { AppleMusicPlaybackEngine } from "@/lib/engines/AppleMusicPlaybackEngine";
 import { _resetMusicKitLoaderForTests } from "@/lib/musickitLoader";
 
@@ -63,13 +60,13 @@ describe("AppleMusicPlaybackEngine", () => {
     _resetMusicKitLoaderForTests();
 
     // Re-attach the MusicKit stub onto window for each test
-    (window as any).MusicKit = {
+    vi.stubGlobal("MusicKit", {
       configure: vi.fn().mockResolvedValue(mockMusic),
       getInstance: vi.fn(() => {
         throw new Error("not configured yet");
       }),
       PlaybackStates: globalThis.MusicKit.PlaybackStates,
-    };
+    });
   });
 
   it("service property is apple-music and deviceId is null", () => {
@@ -123,6 +120,37 @@ describe("AppleMusicPlaybackEngine", () => {
     });
     expect(engine.ready).toBe(true);
     expect(onReady).toHaveBeenCalledWith(null);
+  });
+
+  it("does not report an old failure or clear a newer pick with the same ID", async () => {
+    let fail!: (error: Error) => void;
+    const onError = vi.fn();
+    mockMusic.setQueue.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const engine = new AppleMusicPlaybackEngine({ developerToken: "dev-token", onError });
+    await engine.init();
+    const first = engine.loadTrack("apple:song:1");
+    await engine.loadTrack("apple:song:2");
+    await engine.loadTrack("apple:song:1");
+    fail(new Error("interrupted"));
+    await first;
+    await engine.loadTrack("apple:song:1");
+    expect(onError).not.toHaveBeenCalled();
+    expect(mockMusic.setQueue).toHaveBeenCalledTimes(3);
+    engine.cleanup();
+  });
+
+  it("does not treat a stop signal while changing songs as a natural end", async () => {
+    const engine = new AppleMusicPlaybackEngine({ developerToken: "dev-token" });
+    const end = vi.fn();
+    engine.onTrackEnd(end);
+    await engine.init();
+    await engine.loadTrack("apple:song:1");
+    const report = eventListeners.get("playbackStateDidChange");
+    report?.({ state: 2 });
+    mockMusic.stop.mockImplementationOnce(() => report?.({ state: 10 }));
+    engine.stop();
+    expect(end).not.toHaveBeenCalled();
+    engine.cleanup();
   });
 
   it("loadTrack extracts catalog ID and calls setQueue", async () => {

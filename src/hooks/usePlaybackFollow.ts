@@ -1,6 +1,6 @@
 import { useEffect, useRef, type MutableRefObject } from "react";
 import type { SpotifyStateTrack } from "@/lib/engines/SpotifyPlaybackEngine";
-import { buildListenRoute } from "@/lib/listenRoute";
+import { reportedRoute } from "@/lib/reportedRoute";
 
 type Input = {
   route: string | null;
@@ -36,10 +36,7 @@ export function usePlaybackFollow({ route, loaded, reported, playing, navigating
     const follow = () => {
       if (navigating.current) return;
       navigating.current = true;
-      navigate(buildListenRoute({
-        artist: reported.artist, title: reported.title, album: reported.album, uri: reported.spotifyUri,
-        streamingService: reported.spotifyUri.startsWith("apple:") ? "Apple Music" : "Spotify",
-      }));
+      navigate(reportedRoute(reported));
     };
     const delay = current.confirmed ? 0 : 2000 - (Date.now() - current.started);
     if (delay <= 0) return follow();
