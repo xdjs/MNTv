@@ -9,6 +9,8 @@ final class AppleQueueController {
     private var observation: AnyCancellable?
     private var flight: Task<Void, Never>?
     private let changed: () -> Void
+    private var clock = AppleQueueClock()
+    private var resample: Task<Void, Never>?
 
     init(changed: @escaping () -> Void) { self.changed = changed }
 
@@ -18,10 +20,29 @@ final class AppleQueueController {
         if previous && !owner.ownsQueue {
             flight?.cancel()
             observation = nil
+            resample?.cancel()
         }
         return owner.ownsQueue
     }
 
+    func snapshot() -> [String: Any]? {
+        guard let entry = player.queue.currentEntry else { return nil }
+        let sample = clock.read(entry: entry.id, position: player.playbackTime, now: ProcessInfo.processInfo.systemUptime)
+        if sample.changed {
+            resample?.cancel()
+            resample = Task { @MainActor [weak self] in
+                // Queue and player notifications can both precede the clock reset.
+                for delay in [250, 950, 2000] {
+                    do { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000) } catch { return }
+                    guard let self, self.owner.ownsQueue, self.player.queue.currentEntry?.id == entry.id else { return }
+                    self.changed()
+                }
+            }
+        }
+        return appleQueueState(player, position: sample.position)
+    }
+
+    func seek(to seconds: TimeInterval) { clock.seek(); player.playbackTime = seconds }
     func start(kind: String, id: String, then: String, from: String, cached: Any?,
                completed: @escaping (String?) -> Void) {
         flight?.cancel()
@@ -43,7 +64,7 @@ final class AppleQueueController {
                     guard owner.current(request) else { completed(nil); return }
                     try await Task.sleep(nanoseconds: 1_500_000_000)
                     guard player.state.playbackStatus == .playing,
-                          kind != "song" || appleQueueState(player)?["id"] as? String == id else { throw error }
+                          kind != "song" || snapshot()?["id"] as? String == id else { throw error }
                 }
                 guard owner.finish(request) else { completed(nil); return }
                 completed(nil)
@@ -71,6 +92,7 @@ final class AppleQueueController {
     func stopOwned() {
         flight?.cancel()
         observation = nil
+        resample?.cancel()
         if owner.ownsQueue { player.stop() }
         owner.release()
     }

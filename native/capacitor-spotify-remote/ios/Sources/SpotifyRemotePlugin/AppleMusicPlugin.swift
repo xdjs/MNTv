@@ -144,7 +144,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func seek(_ call: CAPPluginCall) {
         let seconds = max(0, (call.getDouble("positionMs") ?? 0) / 1000)
-        control(call, app: { $0.playbackTime = seconds }, system: { $0.currentPlaybackTime = seconds })
+        control(call, app: { _ in self.playback.seek(to: seconds) }, system: { $0.currentPlaybackTime = seconds })
     }
 
     private func control(_ call: CAPPluginCall, app: @escaping @MainActor (ApplicationMusicPlayer) async throws -> Void,
@@ -215,7 +215,11 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func currentState() -> [String: Any]? {
-        if controlsApp { return appleQueueState(playback.player) }
+        if controlsApp {
+            guard var state = playback.snapshot(), let id = state["id"] as? String else { return nil }
+            if let art = artCache[id], !art.isEmpty { state["albumArt"] = art }
+            return state
+        }
         guard let item = player.nowPlayingItem else { return nil }
         let id = item.playbackStoreID
         var state: [String: Any] = [
@@ -229,7 +233,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
             "isPaused": player.playbackState != .playing,
             "receivedAt": Date().timeIntervalSince1970 * 1000,
         ]
-        if let art = artCache[id] {
+        if let art = artCache[id], !art.isEmpty {
             state["albumArt"] = art
         } else if let image = item.artwork?.image(at: CGSize(width: 300, height: 300)),
                   let jpeg = image.jpegData(compressionQuality: 0.8) {
@@ -242,13 +246,10 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func lookUpArt(_ id: String) {
         artCache[id] = ""   // one attempt per song
-        Task {
-            guard let song = try? await MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id)).response().items.first,
-                  let url = song.artwork?.url(width: 300, height: 300) else { return }
-            DispatchQueue.main.async {
-                self.artCache[id] = url.absoluteString
-                self.emitState()
-            }
+        Task { @MainActor in
+            guard let image = await AppleCatalogArtwork.fetch(id) else { return }
+            artCache[id] = image
+            if currentState()?["id"] as? String == id { emitState() }
         }
     }
 

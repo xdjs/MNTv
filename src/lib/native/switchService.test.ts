@@ -68,3 +68,16 @@ it("clears the last track while the service picker is closed to playback", async
   expect(result.current.sections).toEqual([]);
   expect(SpotifyRemote.getRecommended).toHaveBeenCalledOnce();
 });
+
+it("clears the floating player on disconnect and ignores recommendations from the old connection", async () => {
+  const rows = deferred<Awaited<ReturnType<typeof SpotifyRemote.getRecommended>>>();
+  vi.mocked(SpotifyRemote.getRecommended).mockReturnValueOnce(rows.promise);
+  const { result } = renderHook(() => useNativeMusic("Spotify", true));
+  await waitFor(() => expect(result.current.nowPlaying?.uri).toBe("spotify:track:2"));
+  const connected = vi.mocked(SpotifyRemote.addListener).mock.calls.find(([name]) => String(name) === "connection")![1];
+  act(() => (connected as (e: unknown) => void)({ status: "failed" }));
+  await act(async () => { rows.resolve({ sections: [{ title: "Old", uri: "stale", items: [{ uri: "spotify:track:2", title: "Old", container: false, playable: true }] }] }); });
+  expect(result.current.nowPlaying).toBeNull();
+  expect(result.current.sections).toEqual([]);
+  expect(result.current.setup?.kind).toBe("wakeSpotify");
+});

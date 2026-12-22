@@ -13,7 +13,7 @@ export interface PlayingTrack {
   album?: string;
   artistId?: string;
   // From the SDK or active remote player, only when the track URI matches.
-  spotifyCredit?: { id: string; name: string; title: string; album: string; primaryOnly?: boolean };
+  spotifyCredit?: { id: string; name: string; title: string; album: string; albumUri?: string; primaryOnly?: boolean };
 }
 
 const spotifyId = /^[A-Za-z0-9]{22}$/;
@@ -52,8 +52,8 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
 
   const live = apple ? undefined : input.spotifyCredit;
   if (live && (!spotifyId.test(live.id) || !matches(input, live.name, live.title, live.album))) return;
-  const checked = live?.primaryOnly ? await remoteCredit(id, live) : undefined;
-  const item = checked ?? live ?? await catalogTrack(id, apple, signal, getSpotifyToken);
+  const checked = live?.primaryOnly ? await remoteCredit(id, live, signal) : undefined;
+  const item = checked === "saved" ? live : checked ?? live ?? await catalogTrack(id, apple, signal, getSpotifyToken);
   if (!item || signal.aborted) return;
   // The page a song was opened from may name any artist on a shared credit.
   const credited = "credited" in item ? item.credited : [];
@@ -94,6 +94,7 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
   // Apple adds these to the album name. Music Nerd's album titles have neither.
   if (found) return { credit, track: item.title, album: item.album.replace(/ - (Single|EP)$/, ""), ...shared };
   // A partial or contradictory remote catalog reply never authorizes song research.
+  if (checked === "saved") return { credit, track: item.title, album: item.album, readOnly: true };
   if (live?.primaryOnly && !checked) return { credit };
   return { credit, track: item.title, album: item.album, ...shared };
 }

@@ -30,7 +30,7 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
   // Once a submission starts, pausing must not abort the acknowledgement.
   // Switching recordings and hiding the page still cancel the observer.
   const [startedKey, setStartedKey] = useState<string>();
-  const submit = enabled && (playing || startedKey === key) ? requestArtistCoverage : undefined;
+  const startResearch = enabled && (playing || startedKey === key) ? requestArtistCoverage : undefined;
   const [snapshot, setSnapshot] = useState<Snapshot>();
   useEffect(() => {
     setStartedKey(previous => previous === key ? previous : undefined);
@@ -59,6 +59,7 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
       });
       publish(feed);
       if (!signal || !feed) return;
+      const submit = resolved?.readOnly ? undefined : startResearch;
       if (submit && (feed.gap || feed.songGap || feed.shared)) setStartedKey(key);
       if (feed.shared) {
         const memory: SongMemory = { attempted: asked, ...songs.current[environment] };
@@ -69,7 +70,7 @@ export function usePlaybackStories(trackId: string, input: PlayingTrack | null,
         void followEmptyFeed(feed, signal, publish, asked, submit);
       }
     });
-  }, [key, environment, getSpotifyToken, submit]);
+  }, [key, environment, getSpotifyToken, startResearch]);
 
   // Effects run after paint. Suppress old cards, source links and errors
   // synchronously while a different recording is being resolved.

@@ -27,18 +27,16 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getRecommended", returnType: CAPPluginReturnPromise),
     ]
 
-    private static let tokenKey = "mntv.spotify.appRemoteToken"
+    static let tokenKey = "mntv.spotify.appRemoteToken"
 
     private var appRemote: SPTAppRemote?
-    private let bridgeDelegate = RemoteDelegate()
+    private var session: SpotifyRemoteSession?
     private var lastState: [String: Any]?
     private var artCache: [String: String] = [:]   // album URI → data: URL
     private var canPlayOnDemand: Bool?
-    private var wantsConnection = false
-    private var redirectScheme: String?
+    private var redirect: URL?
 
     override public func load() {
-        bridgeDelegate.plugin = self
         NotificationCenter.default.addObserver(self, selector: #selector(handleOpenURL(_:)),
                                                name: .capacitorOpenURL, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appWillResignActive),
@@ -54,12 +52,13 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("clientId and redirectUri are required")
             return
         }
-        redirectScheme = redirectURL.scheme
         DispatchQueue.main.async {
+            self.redirect = redirectURL
             if self.appRemote == nil {
                 let config = SPTConfiguration(clientID: clientId, redirectURL: redirectURL)
                 let remote = SPTAppRemote(configuration: config, logLevel: .info)
-                remote.delegate = self.bridgeDelegate
+                self.session = SpotifyRemoteSession(remote, status: { [weak self] in self?.connectionChanged($0) },
+                                                   state: { [weak self] in self?.didChange($0) })
                 if let saved = UserDefaults.standard.string(forKey: Self.tokenKey) {
                     remote.connectionParameters.accessToken = saved
                 }
@@ -67,7 +66,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
             }
             let hasToken = self.appRemote?.connectionParameters.accessToken != nil
             // A running Spotify app can reconnect quietly.
-            if hasToken { self.wantsConnection = true; self.appRemote?.connect() }
+            if hasToken { self.session?.enable() }
             call.resolve(["hasToken": hasToken, "installed": self.spotifyInstalled()])
         }
     }
@@ -84,7 +83,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
             if remote.isConnected, let player = remote.playerAPI {
                 player.play(uri) { _, error in
                     if let error = error { call.reject(error.localizedDescription) }
-                    else { call.resolve(["switchedApp": false]) }
+                    else { self.session?.refresh(); call.resolve(["switchedApp": false]) }
                 }
                 return
             }
@@ -92,8 +91,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["switchedApp": false, "notInstalled": true])
                 return
             }
-            self.wantsConnection = true
-            remote.authorizeAndPlayURI(uri) { success in
+            self.session?.authorize(uri) { success in
                 call.resolve(["switchedApp": success])
             }
         }
@@ -108,8 +106,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
             } else {
                 // Spotify suspended in the background: an app switch is the
                 // only way to wake it (documented SDK limitation).
-                self.wantsConnection = true
-                remote.authorizeAndPlayURI("") { ok in call.resolve(["switchedApp": ok]) }
+                self.session?.authorize("") { ok in call.resolve(["switchedApp": ok]) }
             }
         }
     }
@@ -138,7 +135,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 "connected": self.appRemote?.isConnected ?? false,
                 "installed": self.spotifyInstalled(),
             ]
-            if let s = self.lastState { out["state"] = s }
+            if self.appRemote?.isConnected == true, let s = self.lastState { out["state"] = s }
             if let c = self.canPlayOnDemand { out["canPlayOnDemand"] = c }
             call.resolve(out)
         }
@@ -165,8 +162,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func disconnect(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            self.wantsConnection = false
-            if self.appRemote?.isConnected == true { self.appRemote?.disconnect() }
+            self.session?.stop()
             call.resolve()
         }
     }
@@ -175,58 +171,33 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc private func handleOpenURL(_ note: Notification) {
         guard let obj = note.object as? [String: Any], let url = obj["url"] as? URL,
-              url.scheme == redirectScheme, let remote = appRemote else { return }
+              url.scheme == redirect?.scheme, url.host == redirect?.host, url.path == redirect?.path,
+              let remote = appRemote else { return }
         let params = remote.authorizationParameters(from: url)
-        if let token = params?[SPTAppRemoteAccessTokenKey] {
-            UserDefaults.standard.set(token, forKey: Self.tokenKey)
-            remote.connectionParameters.accessToken = token
-            remote.connect()
-        } else if let err = params?[SPTAppRemoteErrorDescriptionKey] {
-            emitConnection("authFailed", detail: err)
-        }
+        session?.returned(token: params?[SPTAppRemoteAccessTokenKey])
     }
 
-    // MARK: - Lifecycle (SDK docs: disconnect when inactive, reconnect on return)
-
-    @objc private func appWillResignActive() {
-        if appRemote?.isConnected == true { appRemote?.disconnect() }
-    }
-
+    @objc private func appWillResignActive() { session?.suspend() }
     @objc private func appDidBecomeActive() {
-        guard wantsConnection, let remote = appRemote,
-              remote.connectionParameters.accessToken != nil, !remote.isConnected else { return }
-        remote.connect()
+        DispatchQueue.main.async { self.session?.foreground() }
     }
 
-    // MARK: - Delegate callbacks
-
-    fileprivate func didConnect() {
-        guard let remote = appRemote else { return }
-        remote.playerAPI?.delegate = bridgeDelegate
-        remote.playerAPI?.subscribe(toPlayerState: { _, error in
-            if let error = error { NSLog("[SpotifyRemote] subscribe failed: \(error)") }
-        })
-        remote.playerAPI?.getPlayerState { result, _ in
-            if let state = result as? SPTAppRemotePlayerState { self.didChange(state) }
+    private func connectionChanged(_ status: String) {
+        if status != "connected" {
+            lastState = nil
+            canPlayOnDemand = nil
         }
-        remote.userAPI?.fetchCapabilities { result, _ in
+        notifyListeners("connection", data: ["status": status])
+        guard status == "connected" else { return }
+        appRemote?.userAPI?.fetchCapabilities { result, _ in
             if let caps = result as? SPTAppRemoteUserCapabilities {
                 self.canPlayOnDemand = caps.canPlayOnDemand
                 self.notifyListeners("capabilities", data: ["canPlayOnDemand": caps.canPlayOnDemand])
             }
         }
-        emitConnection("connected")
     }
 
-    fileprivate func didFail(_ error: Error?) {
-        emitConnection("failed", detail: error?.localizedDescription)
-    }
-
-    fileprivate func didDisconnect(_ error: Error?) {
-        emitConnection("disconnected", detail: error?.localizedDescription)
-    }
-
-    fileprivate func didChange(_ state: SPTAppRemotePlayerState) {
+    private func didChange(_ state: SPTAppRemotePlayerState) {
         let track = state.track
         let albumUri = track.album.uri
         var payload: [String: Any] = [
@@ -324,13 +295,6 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         return UIApplication.shared.canOpenURL(url)
     }
 
-    private func emitConnection(_ status: String, detail: String? = nil) {
-        var data: [String: Any] = ["status": status]
-        if let detail = detail { data["detail"] = detail }
-        NSLog("[SpotifyRemote] connection \(status) \(detail ?? "")")
-        notifyListeners("connection", data: data)
-    }
-
     private func withPlayer(_ call: CAPPluginCall, _ body: @escaping (SPTAppRemotePlayerAPI) -> Void) {
         DispatchQueue.main.async {
             guard let player = self.appRemote?.playerAPI, self.appRemote?.isConnected == true else {
@@ -343,17 +307,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func done(_ call: CAPPluginCall) -> SPTAppRemoteCallback {
         return { _, error in
-            if let error = error { call.reject(error.localizedDescription) } else { call.resolve() }
+            if let error = error { call.reject(error.localizedDescription) } else { self.session?.refresh(); call.resolve() }
         }
     }
-}
-
-/// NSObject delegate shim: keeps SDK protocol conformance off the plugin class.
-private final class RemoteDelegate: NSObject, SPTAppRemoteDelegate, SPTAppRemotePlayerStateDelegate {
-    weak var plugin: SpotifyRemotePlugin?
-
-    func appRemoteDidEstablishConnection(_ appRemote: SPTAppRemote) { plugin?.didConnect() }
-    func appRemote(_ appRemote: SPTAppRemote, didFailConnectionAttemptWithError error: Error?) { plugin?.didFail(error) }
-    func appRemote(_ appRemote: SPTAppRemote, didDisconnectWithError error: Error?) { plugin?.didDisconnect(error) }
-    func playerStateDidChange(_ playerState: SPTAppRemotePlayerState) { plugin?.didChange(playerState) }
 }

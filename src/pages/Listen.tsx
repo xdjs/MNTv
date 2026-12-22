@@ -383,9 +383,14 @@ export default function Listen() {
   }, [navigateToRelated, track, player, trackUri]);
 
   const {
-    isPlaying, currentTime, duration: playerDuration, activePlayer,
+    isPlaying, activePlayer,
     isExternalListenMode, externalPlayback, spotifyStateTrack,
   } = player;
+  const uri = realTrackMeta?.trackUri || trackUri;
+  // The previous phone clock can keep ticking during a new selection.
+  const pendingSelection = isNativeApp() && spotifyStateTrack?.spotifyUri !== uri;
+  const currentTime = pendingSelection ? 0 : player.currentTime;
+  const playerDuration = pendingSelection ? 0 : player.duration;
   const realDuration = playerDuration > 0 ? playerDuration : (track?.durationSec || 300);
 
   // Use Spotify SDK album art when available. Pete 2026-05-08: cover
@@ -399,8 +404,8 @@ export default function Listen() {
   // route says, trust the SDK's albumArtUrl (it matches what's
   // actually playing).
   const effectiveCoverArt = useMemo(() => {
-    if (isNativeApp() && spotifyStateTrack?.albumArtUrl && spotifyStateTrack.spotifyUri === trackUri) {
-      return spotifyStateTrack.albumArtUrl;
+    if (isNativeApp()) {
+      return (!pendingSelection && spotifyStateTrack?.albumArtUrl) || track?.coverArtUrl || "";
     }
     if (!spotifyStateTrack?.albumArtUrl) {
       return track?.coverArtUrl || "";
@@ -424,7 +429,7 @@ export default function Listen() {
       return spotifyStateTrack.albumArtUrl;
     }
     return track?.coverArtUrl || "";
-  }, [spotifyStateTrack?.albumArtUrl, spotifyStateTrack?.spotifyUri, spotifyStateTrack?.title, trackUri, track?.coverArtUrl, track?.title]);
+  }, [pendingSelection, spotifyStateTrack?.albumArtUrl, spotifyStateTrack?.spotifyUri, spotifyStateTrack?.title, trackUri, track?.coverArtUrl, track?.title]);
 
   // Register track-end handler on the global player
   useEffect(() => {
@@ -432,7 +437,6 @@ export default function Listen() {
     return () => player.setOnEnded(null);
   }, [handleTrackEnd]);
 
-  const uri = realTrackMeta?.trackUri || trackUri;
   // A new report from another device moves the reading view. Only
   // "Play here instead" or an explicit pick should start this player.
   useEffect(() => {
@@ -532,7 +536,7 @@ export default function Listen() {
   const artistUri = activeCredit?.artistUri || remoteArtist;
   const syncConflict = isExternalListenMode
     ? !activeCredit?.spotifyUri || activeCredit.spotifyUri !== uri
-    : playbackConflict;
+    : playbackConflict || (pendingSelection && !!uri?.startsWith("spotify:track:"));
   const storiesEnvironment = useStoriesEnvironment();
   const progressing = isExternalListenMode ? !!externalPlayback?.isPlaying : isPlaying;
   const confirmed = isPlayingRecording(uri, activeCredit?.spotifyUri, progressing, currentTime);
@@ -542,6 +546,7 @@ export default function Listen() {
     spotifyCredit: uri.startsWith("spotify:track:") && activeCredit?.spotifyUri === uri && artistUri?.startsWith("spotify:artist:") ? {
       id: artistUri.slice("spotify:artist:".length), name: activeCredit.artist, primaryOnly: !!remoteArtist,
       title: activeCredit.title, album: activeCredit.album,
+      albumUri: remoteArtist ? spotifyStateTrack?.spotifyAlbumUri : undefined,
     } : undefined,
   } : null, getValidToken, confirmed);
   const legacy = useAINuggets(

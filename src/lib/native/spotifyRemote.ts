@@ -84,3 +84,9 @@ export function configureSpotifyRemote() {
   });
   return configured;
 }
+
+/** Disconnect App Remote when leaving Spotify. Playback in Spotify is independent. */
+export function disconnectSpotifyRemote() {
+  configured = null;
+  void SpotifyRemote.disconnect().catch(() => {});
+}

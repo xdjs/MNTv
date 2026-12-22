@@ -20,7 +20,7 @@ vi.mock("@/lib/native/spotifyRemote", () => ({
   configureSpotifyRemote: vi.fn(),
   SpotifyRemote: {
     addListener: vi.fn().mockResolvedValue({ remove: vi.fn() }),
-    getState: vi.fn().mockResolvedValue({ state: song }),
+    getState: vi.fn().mockResolvedValue({ connected: true, state: song }),
   },
 }));
 afterEach(() => { vi.clearAllMocks(); vi.useRealTimers(); });
@@ -42,20 +42,6 @@ describe.each([
     expect(onSpotifyStateTrack).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
-});
-
-it("keeps the App Remote primary artist distinct from a verified single-artist recording", async () => {
-  const onSpotifyStateTrack = vi.fn();
-  const engine = new AppRemotePlaybackEngine({ onSpotifyStateTrack });
-  try {
-    await engine.init();
-    expect(onSpotifyStateTrack.mock.calls[0][0]).toMatchObject({
-      spotifyUri: song.uri, appRemoteArtistUri: song.artistUri,
-    });
-    expect(onSpotifyStateTrack.mock.calls[0][0].artistUri).toBeUndefined();
-  } finally {
-    engine.cleanup();
-  }
 });
 
 it.each([

@@ -3,10 +3,12 @@ import { afterEach, expect, it, vi } from "vitest";
 
 const stopOwned = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("./appleMusic", () => ({ AppleMusic: { stopOwned } }));
-vi.mock("./spotifyRemote", () => ({ isNativeApp: () => true }));
+const disconnect = vi.hoisted(() => vi.fn());
+vi.mock("./spotifyRemote", () => ({ isNativeApp: () => true, disconnectSpotifyRemote: disconnect }));
 
 afterEach(() => {
   stopOwned.mockClear();
+  disconnect.mockClear();
   cleanup();
   vi.restoreAllMocks();
   vi.resetModules();
@@ -54,6 +56,7 @@ it("stops just MNTV's Apple queue on a change of provider", async () => {
   service.saveChosenService("Apple Music");
   service.saveChosenService("Apple Music");
   expect(stopOwned).not.toHaveBeenCalled();
+  expect(disconnect).toHaveBeenCalledOnce();
   service.saveChosenService("Spotify");
   service.saveChosenService("Spotify");
   expect(stopOwned).toHaveBeenCalledOnce();

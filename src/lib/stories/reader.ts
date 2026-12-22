@@ -26,7 +26,7 @@ export const SHARED_STORIES = PUBLIC_BUILD || STAGING_STORIES;
 
 export type ArtistCredit = { provider: "spotify" | "deezer"; id: string; name: string };
 /** The first credit leads. A song is identified by Spotify track ID or ISRC. */
-export type StoryRequest = { credit: ArtistCredit; track?: string; album?: string; others?: ArtistCredit[]; song?: string };
+export type StoryRequest = { credit: ArtistCredit; track?: string; album?: string; others?: ArtistCredit[]; song?: string; readOnly?: boolean };
 
 function webUrl(value: unknown): string | undefined {
   if (!isSafeUrl(value)) return;

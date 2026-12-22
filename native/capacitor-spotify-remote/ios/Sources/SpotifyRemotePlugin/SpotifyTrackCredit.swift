@@ -33,7 +33,7 @@ enum SpotifyTrackCredit {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: request, delegate: NoRedirect())
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return ["unavailable": true] }
         return try fields(data, uri)
     }
 

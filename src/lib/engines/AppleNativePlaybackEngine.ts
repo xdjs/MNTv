@@ -112,7 +112,7 @@ export class AppleNativePlaybackEngine implements PlaybackEngine {
       return;
     }
     if (!previous || !isNativeSong(previous) || previous.uri !== s.uri ||
-        (s.albumArt && !previous.albumArt)) {
+        (s.albumArt && s.albumArt !== previous.albumArt)) {
       this.opts.onSpotifyStateTrack?.({
         title: s.title,
         artist: s.artist,

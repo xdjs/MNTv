@@ -14,7 +14,7 @@ vi.mock("@/lib/ensureSupabaseSession", () => ({ ensureSupabaseSession: start }))
 vi.mock("@/lib/stories/reader", () => ({ STAGING_STORIES: true, SHARED_STORIES: true }));
 const build = vi.hoisted(() => ({ internal: false }));
 vi.mock("@/lib/stories/buildKind", () => ({ PUBLIC_BUILD: false, get INTERNAL_BUILD() { return build.internal; } }));
-vi.mock("@/lib/native/spotifyRemote", () => ({ isNativeApp: () => true }));
+vi.mock("@/lib/native/spotifyRemote", () => ({ isNativeApp: () => true, disconnectSpotifyRemote: vi.fn() }));
 vi.mock("@/lib/native/useMusicNerdPhoto", () => ({ useMusicNerdPhoto: () => ({ url: null }) }));
 vi.mock("@/lib/stories/homeStories", () => ({ homeStories: async () => [] }));
 vi.mock("@/components/SearchOverlay", () => ({ default: () => null }));

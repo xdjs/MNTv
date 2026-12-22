@@ -64,7 +64,9 @@ place. Keep the original bundle ID `net.musicnerd.mntv.prototype`, the
 `mntv-proto://spotify-callback`. The temporary MNTV Stories app is retired.
 Someone who only used that install may need to choose a service again.
 
-MNTV uses MusicKit's application player for its own selections, including a song picked from an album. The album queue starts at the chosen recording. A new selection supersedes any pending one. Changing to Spotify stops only the MNTV queue. The system player continues to report songs started in the Music app. Opening a story preserves playback and position.
+MNTV uses MusicKit's application player for its own selections, including a song picked from an album. The album queue starts at the chosen recording. Search starts a station after the pick. Artist selections can continue with other songs by that artist. A new selection supersedes any pending one. Changing to Spotify stops only the MNTV queue. The system player continues to report songs started in the Music app. Opening a story preserves playback and position.
+
+When the queue advances, check both the expanded and small player. The new song should start near zero even when the preceding track was longer. Match the cover to the current catalog ID. Apple’s queue can change before the playback position catches up. Recheck after the change, including a natural transition with the player minimized.
 
 On a subscribed phone, test an immediate Next, Previous, pause, seek and natural advance, then background playback, lock screen controls and force quit. Quit should end app-owned playback. Check the Music app separately, including switching back to it while MNTV is paused. Spotify App Remote controls the separate Spotify app. See [the web connection check](apple-web-connection.md) for browser sign-in.
 
@@ -87,7 +89,8 @@ Check the following on a phone before distribution.
 3. Play an example and a song from your own library. Both should follow the
    same playback rules. Check that Next can leave the examples. A song
    without a verified artist match should still play. Spotify App Remote
-   reports a primary artist. Use the native catalog response only for the same active track and verify the full credit, name and album. An incomplete or conflicting catalog reply can show the verified artist feed only. It cannot request song research.
+   reports a primary artist. Use the native catalog response only for the same active track and verify the full credit, name and album. When that grant is unavailable, the existing album lookup may confirm a saved song by exact active track and album IDs, matching titles and matching primary artist ID and name. This fallback can only read saved stories. Missing evidence or a conflicting catalog reply leaves only the verified artist feed.
+   Start once with Spotify asleep, follow the return to MNTV, then pause, resume and skip. The clock and selection must match Spotify without another setup tap. Test disconnects and a cold authorization failure too. The app may retry the connection silently. Only a user action may reopen Spotify.
 4. Switch services in Profile. Check that the player, search and Home all
    switch and that a delayed response from the old service cannot replace
    the new song. Check logout and a second launch. Confirm Spotify sign-in
