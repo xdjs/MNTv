@@ -29,6 +29,8 @@ interface ImmersiveNuggetViewProps {
   sources: Map<string, Source>;
   coverArtUrl: string;
   spotifyAlbumArt?: string;
+  pendingSelection?: boolean;
+  retryPlayback?: () => void;
   trackTitle: string;
   artist: string;
   onClose: () => void;
@@ -77,15 +79,21 @@ export default function ImmersiveNuggetView({
   onPrev,
   onNext,
   spotifyAlbumArt,
+  pendingSelection = false,
+  retryPlayback,
   isFresh = false,
   researching = false,
   storiesStatus,
 }: ImmersiveNuggetViewProps) {
   const MiniPlayer = isNativeApp() ? FloatingPlayer : WebMiniPlayer;
-  const { isPlaying, currentTime, duration, toggle, seek, isExternalListenMode, externalPlayback } = usePlayer();
+  const player = usePlayer();
+  const { toggle, seek, isExternalListenMode, externalPlayback } = player;
+  const isPlaying = !pendingSelection && player.isPlaying;
+  const currentTime = pendingSelection ? 0 : player.currentTime;
+  const duration = pendingSelection ? 0 : player.duration;
   const mountedRef = useRef(true);
   useEffect(() => () => { mountedRef.current = false; }, []);
-  const artUrl = coverArtUrl || spotifyAlbumArt || "";
+  const artUrl = coverArtUrl || (!pendingSelection && spotifyAlbumArt) || "";
 
   const [unlockedIds, setUnlockedIds] = useState<Set<string>>(new Set());
   const [activeIndex, setActiveIndex] = useState(0);
@@ -826,7 +834,8 @@ export default function ImmersiveNuggetView({
           isPlaying={isPlaying}
           progress={progress}
           duration={duration}
-          onToggle={toggle}
+          toggleDisabled={pendingSelection && !retryPlayback}
+          onToggle={retryPlayback ?? toggle}
           onSeek={seek}
           onPrev={onPrev}
           onNext={onNext}

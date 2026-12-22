@@ -90,7 +90,8 @@ Check the following on a phone before distribution.
    same playback rules. Check that Next can leave the examples. A song
    without a verified artist match should still play. Spotify App Remote
    reports a primary artist. Use the native catalog response only for the same active track and verify the full credit, name and album. When that grant is unavailable, the existing album lookup may confirm a saved song by exact active track and album IDs, matching titles and matching primary artist ID and name. This fallback can only read saved stories. Missing evidence or a conflicting catalog reply leaves only the verified artist feed.
-   Start once with Spotify asleep, follow the return to MNTV, then pause, resume and skip. The clock and selection must match Spotify without another setup tap. Test disconnects and a cold authorization failure too. The app may retry the connection silently. Only a user action may reopen Spotify.
+   Start from Search with Spotify asleep. Follow the return to MNTV, then pause, resume and skip. Verify the position, cover and song cards without another setup tap. Test a return without a callback, a first connection without a saved session and an explicit rejection. If the callback never arrives, a previously authorized session may reconnect silently. Never reuse that session after a denial. Only a user action may reopen Spotify.
+   Leave a different song paused in Music partway through. Pick a new song in MNTV. Until the provider confirms the selection, check that its title never appears with the old cover, clock or seek position. During a Spotify handoff the player should show connection progress and offer a retry if it cannot connect.
 4. Switch services in Profile. Check that the player, search and Home all
    switch and that a delayed response from the old service cannot replace
    the new song. Check logout and a second launch. Confirm Spotify sign-in

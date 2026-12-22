@@ -2,8 +2,7 @@ import Foundation
 import UIKit
 import SpotifyiOS
 
-/// Keep Spotify's app switch separate from the silent foreground connection.
-/// Drop observers with the connection that created them.
+/// Keep app switches separate from foreground reconnection.
 final class SpotifyRemoteSession: NSObject, SPTAppRemoteDelegate {
     private let remote: SPTAppRemote
     private let status: (String) -> Void
@@ -20,7 +19,6 @@ final class SpotifyRemoteSession: NSObject, SPTAppRemoteDelegate {
         super.init()
         remote.delegate = self
     }
-
     func enable() { connection.enable(); connect() }
 
     func authorize(_ uri: String, completion: @escaping (Bool) -> Void) {
@@ -37,7 +35,7 @@ final class SpotifyRemoteSession: NSObject, SPTAppRemoteDelegate {
         guard connection.returned(success: token?.isEmpty == false) else { return }
         guard let token, !token.isEmpty else { status("authFailed"); return }
         remote.connectionParameters.accessToken = token
-        UserDefaults.standard.set(token, forKey: SpotifyRemotePlugin.tokenKey)
+        SpotifyRedirect.saved = token
         connect()
     }
 
@@ -51,10 +49,13 @@ final class SpotifyRemoteSession: NSObject, SPTAppRemoteDelegate {
 
     func stop() { suspend(); connection.stop() }
     func foreground() {
-        if connection.awaitingRedirect {
-            // A cancelled authorization may bring MNTV forward without a URL.
-            later(3) { $0.returned(token: nil) }
-        } else { connect() }
+        guard connection.awaitingRedirect else { connect(); return }
+        later(2) { link in
+            let saved = SpotifyRedirect.saved
+            guard link.connection.timeout(hasSession: saved != nil) else { link.status("authFailed"); return }
+            link.remote.connectionParameters.accessToken = saved
+            link.connect()
+        }
     }
 
     func refresh() { observer?.refresh() }

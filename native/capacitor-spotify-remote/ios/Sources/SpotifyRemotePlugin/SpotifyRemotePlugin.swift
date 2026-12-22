@@ -27,8 +27,6 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getRecommended", returnType: CAPPluginReturnPromise),
     ]
 
-    static let tokenKey = "mntv.spotify.appRemoteToken"
-
     private var appRemote: SPTAppRemote?
     private var session: SpotifyRemoteSession?
     private var lastState: [String: Any]?
@@ -59,9 +57,7 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 let remote = SPTAppRemote(configuration: config, logLevel: .info)
                 self.session = SpotifyRemoteSession(remote, status: { [weak self] in self?.connectionChanged($0) },
                                                    state: { [weak self] in self?.didChange($0) })
-                if let saved = UserDefaults.standard.string(forKey: Self.tokenKey) {
-                    remote.connectionParameters.accessToken = saved
-                }
+                remote.connectionParameters.accessToken = SpotifyRedirect.saved
                 self.appRemote = remote
             }
             let hasToken = self.appRemote?.connectionParameters.accessToken != nil
@@ -171,10 +167,15 @@ public class SpotifyRemotePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc private func handleOpenURL(_ note: Notification) {
         guard let obj = note.object as? [String: Any], let url = obj["url"] as? URL,
-              url.scheme == redirect?.scheme, url.host == redirect?.host, url.path == redirect?.path,
-              let remote = appRemote else { return }
+              let redirect, url.scheme == redirect.scheme, let remote = appRemote else { return }
+        guard SpotifyRedirect.matches(url, redirect) else {
+            NSLog("[SpotifyRemote] Rejected unexpected callback destination")
+            return
+        }
         let params = remote.authorizationParameters(from: url)
-        session?.returned(token: params?[SPTAppRemoteAccessTokenKey])
+        let token = params?[SPTAppRemoteAccessTokenKey]
+        NSLog(token?.isEmpty == false ? "[SpotifyRemote] Authorization received" : "[SpotifyRemote] Authorization failed")
+        session?.returned(token: token)
     }
 
     @objc private func appWillResignActive() { session?.suspend() }

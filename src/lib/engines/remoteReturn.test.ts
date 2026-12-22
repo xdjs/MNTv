@@ -8,13 +8,14 @@ const track = { uri: "spotify:track:" + "A".repeat(22), albumUri: "spotify:album
   durationMs: 120000, positionMs: 5000, isPaused: false };
 const events = new Map<string, (value: unknown) => void>(), credit = vi.fn(), clock = vi.fn(), remove = vi.fn();
 let player: AppRemotePlaybackEngine;
+const retry = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers();
   api.addListener.mockImplementation(async (event, fn) => { events.set(event, fn); return { remove }; });
   api.getState.mockResolvedValue({ connected: false });
   api.play.mockResolvedValue({ switchedApp: true });
-  player = new AppRemotePlaybackEngine({ onSpotifyStateTrack: credit });
+  player = new AppRemotePlaybackEngine({ onSpotifyStateTrack: credit, onRetryChange: retry });
   player.onStateChange(clock);
 });
 afterEach(() => { player.cleanup(); vi.useRealTimers(); events.clear(); vi.resetAllMocks(); });
@@ -32,6 +33,32 @@ it.each(["failed", "authFailed"])("allows another tap immediately after a %s Spo
   await player.play();
   expect(api.play).toHaveBeenCalledOnce();
   events.get("connection")!({ status });
+  expect(api.play).toHaveBeenCalledOnce();
+  await player.play();
+  expect(api.play).toHaveBeenCalledTimes(2);
+});
+
+it("offers a retry only for an active failed pick and clears it on a new attempt or report", async () => {
+  await player.init();
+  events.get("connection")!({ status: "failed" });
+  expect(retry).not.toHaveBeenCalled();
+  await player.loadTrack(track.uri);
+  events.get("connection")!({ status: "authFailed" });
+  expect(retry).toHaveBeenLastCalledWith(track.uri);
+  await player.play();
+  expect(retry).toHaveBeenLastCalledWith(null);
+  events.get("connection")!({ status: "failed" });
+  expect(retry).toHaveBeenLastCalledWith(track.uri);
+  events.get("playerState")!({ ...track, receivedAt: Date.now() });
+  expect(retry).toHaveBeenLastCalledWith(null);
+  expect(api.play).toHaveBeenCalledTimes(2);
+});
+
+it("recovers the Play control if an app switch returns without any player event", async () => {
+  await player.init();
+  await player.loadTrack(track.uri);
+  vi.advanceTimersByTime(31_000);
+  expect(retry).toHaveBeenLastCalledWith(track.uri);
   expect(api.play).toHaveBeenCalledOnce();
   await player.play();
   expect(api.play).toHaveBeenCalledTimes(2);

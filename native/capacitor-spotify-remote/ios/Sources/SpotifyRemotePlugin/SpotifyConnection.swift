@@ -23,6 +23,12 @@ struct SpotifyConnection {
         return true
     }
 
+    /// A foreground return with no callback can still have a running Spotify
+    /// session. A denial, service switch or prior callback already consumed it.
+    mutating func timeout(hasSession: Bool) -> Bool {
+        returned(success: hasSession) && hasSession
+    }
+
     mutating func begin(active: Bool, connected: Bool) -> Bool {
         guard active, wanted, !connected, !awaitingRedirect, !connecting, failures <= 2 else { return false }
         connecting = true

@@ -389,6 +389,8 @@ export default function Listen() {
   const uri = realTrackMeta?.trackUri || trackUri;
   // The previous phone clock can keep ticking during a new selection.
   const pendingSelection = isNativeApp() && spotifyStateTrack?.spotifyUri !== uri;
+  const waitingForSpotify = pendingSelection && uri?.startsWith("spotify:track:");
+  const retrySpotify = waitingForSpotify && player.spotifyRetryUri === uri;
   const currentTime = pendingSelection ? 0 : player.currentTime;
   const playerDuration = pendingSelection ? 0 : player.duration;
   const realDuration = playerDuration > 0 ? playerDuration : (track?.durationSec || 300);
@@ -458,7 +460,7 @@ export default function Listen() {
   // silence that lasts is "nothing is playing": the waiting screen must not flash between songs.
   const silent = SHARED_STORIES && isNativeApp() && !isExternalListenMode && spotifyStateTrack === null;
   const noQueue = useLasting(silent, 4000);
-  const waitingForSong = noQueue || (SHARED_STORIES && !isExternalListenMode && player.unavailableItem && spotifyStateTrack === null)
+  const waitingForSong = (noQueue && !retrySpotify) || (SHARED_STORIES && !isExternalListenMode && player.unavailableItem && spotifyStateTrack === null)
     || (isExternalListenMode && !externalPlayback);
 
   // Set track metadata on the global player
@@ -1339,7 +1341,9 @@ export default function Listen() {
     );
   }
 
-  const status = SHARED_STORIES ? published.status : undefined;
+  const status = waitingForSpotify
+    ? retrySpotify ? "Spotify didn’t connect. Tap Play to retry." : "Connecting to Spotify"
+    : SHARED_STORIES ? published.status : undefined;
   const effectiveDuration = realDuration > 0 ? realDuration : track.durationSec;
   const progress = (currentTime / effectiveDuration) * 100;
 
@@ -1748,6 +1752,8 @@ export default function Listen() {
               onClose={() => navigate("/browse")}
               onPrev={handlePrev}
               onNext={handleNext}
+              pendingSelection={pendingSelection}
+              retryPlayback={retrySpotify ? player.play : undefined}
               spotifyAlbumArt={spotifyStateTrack?.albumArtUrl}
               storiesStatus={status}
               researching={SHARED_STORIES ? published.researching : aiLoading || waveLoading}

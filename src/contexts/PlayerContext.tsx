@@ -72,6 +72,7 @@ interface PlayerState {
   /** Undefined until a playback report. Null when the player explicitly leaves music. */
   spotifyStateTrack: SpotifyStateTrack | null | undefined;
   unavailableItem?: boolean;
+  spotifyRetryUri?: string | null;
   /** Whether the NowPlayingBar has d-pad focus (shared between Browse/NowPlayingBar) */
   nowPlayingFocused: boolean;
   /** Which element within NowPlayingBar is focused (0=track-info, 1=prev, 2=play, 3=next) */
@@ -153,6 +154,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [currentTrackUri, setCurrentTrackUri] = useState<string | null>(null);
   const [currentTrack, setCurrentTrack] = useState<TrackMeta | null>(null);
   const [unavailableItem, setUnavailableItem] = useState(false);
+  const [spotifyRetryUri, setSpotifyRetryUri] = useState<string | null>(null);
   const [spotifyStateTrack, setSpotifyStateTrack] = useState<SpotifyStateTrack | null>();
   const onEndedRef = useRef<(() => void) | null>(null);
   const backgroundEnd = useRef<() => void>();
@@ -283,6 +285,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setCurrentTrackUri(null);
     setCurrentTrack(null);
     setSpotifyStateTrack(undefined);
+    setSpotifyRetryUri(null);
     setUnavailableItem(false);
     setActivePlayer("none");
     setSpTime(0);
@@ -384,6 +387,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // Spotify app (App Remote). No Spotify login with MNTV, so no token gate.
     if (service === "Spotify" && isNativeApp()) {
       const ar = new AppRemotePlaybackEngine({
+        onRetryChange: setSpotifyRetryUri,
         onReady: () => {
           setSpReady(true);
           setSpDeviceId(null);
@@ -605,7 +609,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     prevTrackRoute,
     externalPlayback: externalTrack,
     isExternalListenMode,
-    spotifyStateTrack, unavailableItem,
+    spotifyStateTrack, unavailableItem, spotifyRetryUri,
     nowPlayingFocused,
     nowPlayingFocusIndex,
     setCurrentTrack,
@@ -639,7 +643,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setNowPlayingFocusIndex,
   }), [
     spPlaying, spTime, spDuration, activePlayer, spReady, currentTrackUri,
-    currentTrack, prevTrackRoute, externalTrack, isExternalListenMode, spotifyStateTrack, unavailableItem, nowPlayingFocused, nowPlayingFocusIndex,
+    currentTrack, prevTrackRoute, externalTrack, isExternalListenMode, spotifyStateTrack, unavailableItem, spotifyRetryUri, nowPlayingFocused, nowPlayingFocusIndex,
     setCurrentTrack, setOnEnded, pushTrackHistory, popTrackHistory, loadTrack, albumPrevious, stepAlbum,
     syncExternalTrack, play, pause, toggle, seek, stop,
     getNuggetCache, setNuggetCache, clearNuggetCache, markTrackCompleted,

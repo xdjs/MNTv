@@ -36,6 +36,36 @@ enum SpotifyConnectionTests {
         connection.stop()
         precondition(!connection.returned(success: true), "Ignore late approval after disconnect")
         precondition(!connection.begin(active: true, connected: false))
+        checkMissingRedirect()
         print("Spotify activation order, callback, single connection, retry and disconnect checks passed")
+    }
+
+    private static func checkMissingRedirect() {
+        var connection = SpotifyConnection()
+        connection.enable()
+        for _ in 0..<3 {
+            precondition(connection.begin(active: true, connected: false))
+            _ = connection.lost(active: true)
+        }
+        connection.authorize()
+        connection.suspend()
+        precondition(!connection.begin(active: true, connected: false), "Wait for the callback first")
+        precondition(connection.timeout(hasSession: true), "Recover a missing callback only with an existing grant")
+        precondition(connection.begin(active: true, connected: false), "A new selection resets exhausted retries")
+        precondition(!connection.timeout(hasSession: true))
+        precondition(!connection.returned(success: true))
+        precondition(!connection.begin(active: true, connected: false))
+        connection.established()
+        connection.authorize()
+        connection.suspend()
+        precondition(!connection.timeout(hasSession: false), "First connection needs approval")
+        precondition(!connection.awaitingRedirect && !connection.wanted)
+        connection.authorize()
+        precondition(connection.returned(success: false))
+        precondition(!connection.timeout(hasSession: true), "Do not reuse a grant after a denial")
+        precondition(!connection.wanted)
+        connection.authorize()
+        connection.stop()
+        precondition(!connection.timeout(hasSession: true), "A retired attempt cannot recover")
     }
 }
