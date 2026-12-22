@@ -61,7 +61,7 @@ below. `npm run ios:stories` still makes a build fixed to the staging
 reader, with no switch. Build the App scheme and update **MNTV** in
 place. Keep the original bundle ID `net.musicnerd.mntv.prototype`, the
 `capacitor://localhost` sign-in origin and the Spotify callback
-`mntv-proto://spotify-callback`. The temporary MNTV Stories app is retired.
+`mntv-proto://spotify-callback`. Spotify can return with one trailing `/` at this root. Check both forms. Other paths, credentials, hosts and ports must be rejected. The temporary MNTV Stories app is retired.
 Someone who only used that install may need to choose a service again.
 
 MNTV uses MusicKit's application player for its own selections, including a song picked from an album. The album queue starts at the chosen recording. Search starts a station after the pick. Artist selections can continue with other songs by that artist. A new selection supersedes any pending one. Changing to Spotify stops only the MNTV queue. The system player continues to report songs started in the Music app. Opening a story preserves playback and position.

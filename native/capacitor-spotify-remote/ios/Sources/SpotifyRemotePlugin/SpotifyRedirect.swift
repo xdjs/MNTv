@@ -6,8 +6,11 @@ enum SpotifyRedirect {
     static func matches(_ url: URL, _ target: URL) -> Bool {
         guard let actual = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let expected = URLComponents(url: target, resolvingAgainstBaseURL: false) else { return false }
+        // Spotify on iOS can add a single slash to a callback registered without a path.
+        let pathMatches = actual.percentEncodedPath == expected.percentEncodedPath ||
+            (expected.percentEncodedPath.isEmpty && actual.percentEncodedPath == "/")
         return actual.scheme == expected.scheme && actual.percentEncodedHost == expected.percentEncodedHost &&
-            actual.percentEncodedPath == expected.percentEncodedPath && actual.port == expected.port &&
+            pathMatches && actual.port == expected.port &&
             actual.user == nil && actual.password == nil
     }
 
