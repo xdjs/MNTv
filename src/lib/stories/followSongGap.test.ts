@@ -46,6 +46,31 @@ it("keeps the song's stories together when they arrive one at a time", async () 
   expect(ids(apply)).toEqual(["a1", "s1", "s2", "a2", "a3"]);
 });
 
+it("keeps a story about the album behind the song's own when it was saved first", async () => {
+  const { setCurrentCard } = await import("./currentCard");
+  // Seen on an iPhone against staging (2026-12-21): artist, album, song, song.
+  const album = { id: "b1", song: true, ofAlbum: true } as never;
+  const own = (id: string) => ({ id, song: true }) as never;
+  const run = async (reading: "a1" | "then b1") => {
+    setCurrentCard("a1");
+    const initial = feed({ stories: [story("a1"), story("a2")] });
+    initial.songGap.refresh
+      .mockResolvedValueOnce({ stories: [album, story("a1"), story("a2")], generating: true, songGap: undefined })
+      .mockImplementationOnce(async () => {
+        // The listener may have moved on to the album's card by the time the song's arrive.
+        if (reading === "then b1") setCurrentCard("b1");
+        return { stories: [own("s1"), own("s2"), album, story("a1"), story("a2")], generating: false };
+      });
+    const apply = vi.fn();
+    await followSongGap(initial as never, signal, apply, new Set(), vi.fn(async () => "queued" as const));
+    setCurrentCard(undefined);
+    return ids(apply);
+  };
+  expect(await run("a1")).toEqual(["a1", "s1", "s2", "b1", "a2"]);
+  // A card being read never moves: the song's follow it.
+  expect(await run("then b1")).toEqual(["a1", "b1", "s1", "s2", "a2"]);
+});
+
 it("asks once for the song with its Spotify track, keeps the stories on screen, and adds the song's behind them", async () => {
   const submit = vi.fn(async () => "queued" as const);
   const initial = feed();

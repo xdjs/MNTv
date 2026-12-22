@@ -32,8 +32,8 @@ export interface ApplePlayerState {
 interface AppleMusicPlugin {
   getStatus(): Promise<AppleMusicStatus>;
   authorize(): Promise<AppleMusicStatus>;
-  /** `then`: what follows a song picked on its own (see applePlayFollow). */
-  play(o: { uri: string; then?: AppleFollow }): Promise<void>;
+  /** `then`: what follows a song picked on its own (see applePlayFollow). `album`: the album it was picked from. */
+  play(o: { uri: string; then?: AppleFollow; album?: string }): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
   skipNext(): Promise<void>;

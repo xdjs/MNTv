@@ -14,3 +14,9 @@ export function appleFollow(): AppleFollow {
   if (browsed.startsWith("/album/")) return "album";
   return "similar";
 }
+
+/** The Apple Music album the listener is on, as its page names it: the album a song picked there plays on through. */
+export function appleFollowAlbum() {
+  const [service, id] = browsed.replace(/^\/album\//, "").replace(/%3A/gi, ":").split("::");
+  return browsed.startsWith("/album/") && service === "apple" && /^\d+$/.test(id ?? "") ? id : "";
+}

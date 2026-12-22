@@ -116,6 +116,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
         guard parts.count == 3, parts[0] == "apple" else { call.reject("not an Apple Music uri"); return }
         let (kind, id) = (parts[1], parts[2])
         let then = call.getString("then") ?? "similar"
+        let from = call.getString("album") ?? ""
 
         if kind == "song" {
             DispatchQueue.main.async {
@@ -129,7 +130,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
                         guard let error else {
                             self.player.play()
                             call.resolve()
-                            self.continueAfter(id, request, then)
+                            self.continueAfter(id, request, then, from)
                             return
                         }
                         // The player often reports a loading error for a song that then
@@ -138,7 +139,7 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                             if request != self.playRequest || self.player.nowPlayingItem?.playbackStoreID == id {
                                 call.resolve()
-                                if request == self.playRequest { self.continueAfter(id, request, then) }
+                                if request == self.playRequest { self.continueAfter(id, request, then, from) }
                             } else {
                                 call.reject("Apple Music couldn't play this song: \(error.localizedDescription)")
                             }
@@ -178,8 +179,9 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// A song picked on its own is followed by more music, the way Apple Music's autoplay
     /// does. `then` says what: "artist" (picked on an artist's page) more by that artist,
-    /// "album" the rest of its album, otherwise its station, or more by the artist without one.
-    private func continueAfter(_ id: String, _ request: Int, _ then: String) {
+    /// "album" the rest of its album (`from`, the album it was picked on, when the page named
+    /// one), otherwise its station, or more by the artist without one.
+    private func continueAfter(_ id: String, _ request: Int, _ then: String, _ from: String) {
         Task {
             do {
                 var songRequest = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
@@ -187,9 +189,17 @@ public class AppleMusicPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard let song = try await songRequest.response().items.first else { return }
                 guard await MainActor.run(body: { request == self.playRequest }) else { return }
                 var more: [String] = []
-                if then == "album", let album = try await song.albums?.first?.with([.tracks]) {
-                    let ids = (album.tracks ?? []).map { $0.id.rawValue }
-                    if let at = ids.firstIndex(of: id) { more = Array(ids[(at + 1)...]) }
+                if then == "album" {
+                    // The album the listener picked it from, when the page named one: Apple
+                    // files a song under one album, often not the compilation it was picked on,
+                    // and the song has another ID there, so it is found by title too.
+                    var album = from.isEmpty ? nil : try await MusicCatalogResourceRequest<Album>(
+                        matching: \.id, equalTo: MusicItemID(from)).response().items.first
+                    if album == nil { album = song.albums?.first }
+                    let tracks = Array(try await album?.with([.tracks]).tracks ?? [])
+                    let at = tracks.firstIndex { $0.id.rawValue == id }
+                        ?? tracks.firstIndex { $0.title.caseInsensitiveCompare(song.title) == .orderedSame }
+                    if let at { more = tracks[(at + 1)...].map { $0.id.rawValue } }
                 } else if then != "artist", let station = song.station {
                     do {
                         try await SystemMusicPlayer.shared.queue.insert(station, position: .tail)

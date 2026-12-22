@@ -30,7 +30,7 @@ export async function followSongGap(
   const key = songGapKey(initial);
   if (!gap || signal.aborted) return;
   const shown = initial.stories.map(story => story.id);
-  let lastNew = "";
+  const arrived = new Set<string>();
   let writing = initial.generating;
   try {
     for (let round = 0; round < 2; round++) {
@@ -57,10 +57,18 @@ export async function followSongGap(
         const kept = shown.flatMap(id => current.stories.find(story => story.id === id) ?? []);
         // They arrive one at a time: each joins the ones before it, so the song's cards stay
         // together, and never behind a card the listener has already moved past them to.
-        const index = (id: string) => kept.findIndex(story => story.id === id);
-        const at = Math.max(index(currentCard()), index(lastNew)) + 1;
-        const stories: PublishedStory[] = [...kept.slice(0, at), ...fresh, ...kept.slice(at)];
-        if (fresh.length) lastNew = fresh[fresh.length - 1].id;
+        // The song's own come before any about its album, whichever was saved first: they go in
+        // ahead of an album card that is still to come, and never ahead of the card being read.
+        const stories: PublishedStory[] = [...kept];
+        const index = (id: string) => stories.findIndex(story => story.id === id);
+        const own = fresh.filter(story => !story.ofAlbum);
+        const firstNew = stories.findIndex(story => arrived.has(story.id));
+        const lastOwn = stories.findLastIndex(story => arrived.has(story.id) && !story.ofAlbum);
+        stories.splice(Math.max(index(currentCard()) + 1, lastOwn + 1, firstNew), 0, ...own);
+        for (const story of own) arrived.add(story.id);
+        const last = stories.findLastIndex(story => arrived.has(story.id));
+        stories.splice(Math.max(index(currentCard()), last) + 1, 0, ...fresh.filter(story => story.ofAlbum));
+        for (const story of fresh) arrived.add(story.id);
         const added = fresh.length > 0;
         shown.splice(0, shown.length, ...stories.map(story => story.id));
         if (added || !current.generating) apply({ ...current, stories });
