@@ -1,3 +1,6 @@
+import { storyReference } from "@/lib/stories/storyReference";
+import { bookmarkToStore } from "@/lib/stories/bookmarkToStore";
+import { useAuth } from "@/contexts/AuthContext";
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import { useMemo } from "react";
@@ -40,7 +43,7 @@ export interface BookmarkPayload {
   imageUrl?: string;
 }
 
-const QUERY_KEY = ["bookmarks"] as const;
+const empty: Bookmark[] = [];
 
 // Build the service-identity portion of the edge function payload. The
 // edge function accepts either a Spotify access token (preferred for
@@ -88,7 +91,9 @@ export function useBookmarks() {
   const { hasMusicToken: hasAppleToken } = useAppleMusicToken();
   const qc = useQueryClient();
 
-  const { authenticated: hasMusicNerdLogin } = usePrivyAuth();
+  const { authenticated: hasMusicNerdLogin, email } = usePrivyAuth();
+  const { user } = useAuth();
+  const QUERY_KEY = ["bookmarks", user?.id, hasMusicNerdLogin ? email ?? "privy" : hasSpotifyToken ? "spotify" : "apple"];
   const isSignedIn = hasMusicNerdLogin || hasSpotifyToken || hasAppleToken;
 
   const listQuery = useQuery<Bookmark[]>({
@@ -111,7 +116,7 @@ export function useBookmarks() {
       const auth = await resolveServiceAuth(getValidToken, hasSpotifyToken, hasAppleToken);
       if (!auth) throw new Error("Not signed in to Spotify or Apple Music");
       const { data, error } = await supabase.functions.invoke("bookmark-nugget", {
-        body: { action: "add", nugget, ...auth },
+        body: { action: "add", nugget: bookmarkToStore(nugget), ...auth },
       });
       if (error) throw new Error(error.message || "add failed");
       return data;
@@ -182,37 +187,30 @@ export function useBookmarks() {
     },
   });
 
-  const bookmarks = listQuery.data || [];
-  const supportedBookmarks = useMemo(() => bookmarks.filter(b => hasFactEvidence(b, b.source)), [bookmarks]);
+  const bookmarks = isSignedIn && !STAGING_STORIES ? listQuery.data ?? empty : empty;
+  const supportedBookmarks = useMemo(() => bookmarks.filter(b =>
+    storyReference(b.source) || hasFactEvidence(b, b.source)), [bookmarks]);
 
-  // Natural-key lookup — same headline + track + kind = same bookmark
-  // from the user's perspective, even if the DB row has a different UUID.
-  const findBookmark = useMemo(
-    () =>
-      (headline: string, trackId: string, kind: string): Bookmark | undefined =>
-        supportedBookmarks.find(
-          (b) => b.headline === headline && b.track_id === trackId && b.nugget_kind === kind,
-        ),
-    [supportedBookmarks],
-  );
+  const findBookmark = useMemo(() =>
+    (headline: string, trackId: string, kind: string, source?: unknown) => {
+      const ref = storyReference(source);
+      return supportedBookmarks.find(b => {
+        if (b.track_id !== trackId || b.nugget_kind !== kind) return false;
+        const stored = storyReference(b.source);
+        return ref ? ref.id === stored?.id : !stored && b.headline === headline;
+      });
+    }, [supportedBookmarks]);
 
-  function isBookmarked(headline: string, trackId: string, kind: string): boolean {
-    return !!findBookmark(headline, trackId, kind);
+  function isBookmarked(headline: string, trackId: string, kind: string, source?: unknown) {
+    return !!findBookmark(headline, trackId, kind, source);
   }
 
   function toggle(nugget: BookmarkPayload) {
     if (STAGING_STORIES) return;
-    // Rapid double-taps during an in-flight add would find the optimistic
-    // row via natural-key lookup, then call removeMutation with the fake
-    // `optimistic-${Date.now()}` id — the server's `.eq("id", ...)` query
-    // fails Postgres UUID parsing, the remove rolls back to the cache
-    // snapshot (still containing the optimistic row), and the subsequent
-    // add-mutation invalidation refetches the real row — so the user sees
-    // their remove silently undone. Short-circuiting here is the cheapest
-    // fix; the long-term fix is swapping the optimistic id for the
-    // server-assigned UUID in addMutation.onSuccess.
+    // Wait for a real server ID before allowing removal of an optimistic row.
     if (addMutation.isPending || removeMutation.isPending) return;
-    const existing = findBookmark(nugget.headline, nugget.trackId, nugget.kind);
+    const existing = findBookmark(nugget.headline, nugget.trackId, nugget.kind, nugget.source);
+    if (existing?.id.startsWith("optimistic-")) return;
     if (existing) {
       removeMutation.mutate(existing.id);
     } else {

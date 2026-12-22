@@ -1,26 +1,17 @@
-import { STAGING_STORIES } from "@/lib/stories/reader";
+import { parseStoryLink } from "@/lib/stories/parseStoryLink";
+import { useCompanionData } from "@/hooks/useCompanionData";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
-import { useParams } from "react-router-dom";
+import { useParams, useLocation } from "react-router-dom";
 import RemoteImage from "@/components/RemoteImage";
-import { useState, useEffect, useMemo } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { useMemo } from "react";
 import { useArtistImage } from "@/hooks/useArtistImage";
 import { useUserProfile } from "@/hooks/useMusicNerdState";
-import { STORY_DEPTH } from "@/lib/storyDepth";
 import MusicNerdLogo from "@/components/MusicNerdLogo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ExternalLink, Music, BookOpen, Play } from "lucide-react";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import type { CompanionNugget } from "@/mock/types";
 import { isSafeUrl } from "@/lib/urlSafety";
-
-interface CompanionData {
-  artistSummary: string;
-  nuggets: CompanionNugget[];
-  externalLinks: { label?: string; name?: string; url: string }[];
-  coverArtUrl?: string;
-  artistImage?: string;
-}
 
 const SECTIONS: { key: CompanionNugget["category"]; label: string; color: string }[] = [
   { key: "track", label: "The Track", color: "bg-blue-500/20 text-blue-400" },
@@ -32,17 +23,22 @@ const SECTIONS: { key: CompanionNugget["category"]; label: string; color: string
 export default function Companion() {
   const { trackId: rawTrackId } = useParams<{ trackId: string }>();
 
-  // ── Real track support (same pattern as Listen.tsx) ──────────────
+  const { hash } = useLocation();
+  const ref = useMemo(() => rawTrackId === "stories" ? parseStoryLink(hash) : undefined, [rawTrackId, hash]);
   const realTrackMeta = useMemo(() => {
+    if (ref) {
+      const { credit, track, album } = ref.request;
+      return { artist: credit.name, title: track, album };
+    }
     if (!rawTrackId?.startsWith("real%3A%3A") && !rawTrackId?.startsWith("real::")) return null;
-    const decoded = decodeURIComponent(rawTrackId);
+    const decoded = rawTrackId.startsWith("real::") ? rawTrackId : decodeURIComponent(rawTrackId);
     const parts = decoded.split("::");
     return {
       artist: parts[1] || "",
       title: parts[2] || "",
       album: parts[3] || undefined,
     };
-  }, [rawTrackId]);
+  }, [rawTrackId, ref]);
 
   const { profile } = useUserProfile();
 
@@ -54,10 +50,7 @@ export default function Companion() {
     return Number.isFinite(l) && l >= 1 ? l : 1;
   }, [urlParams]);
 
-  const [data, setData] = useState<CompanionData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [retryKey, setRetryKey] = useState(0);
+  const { data, loading, error, retry } = useCompanionData(realTrackMeta, ref, urlListenCount);
 
   // Resolve track + artist data
   const trackInfo = useMemo(() => {
@@ -90,62 +83,10 @@ export default function Companion() {
 
   const artistName = trackInfo?.artist || "";
   const artistFallbackImage = data?.artistImage || profile?.artistImages?.[artistName] || "";
-  const artistImage = useArtistImage(artistName, artistFallbackImage);
+  const artistImage = useArtistImage(ref ? "" : artistName, artistFallbackImage);
 
   const artistGenres: string[] = [];
   const artistBio = "";
-
-  const tier = STORY_DEPTH;
-
-  useEffect(() => {
-    if (!trackInfo) return;
-    if (STAGING_STORIES) {
-      setLoading(false);
-      setError("Open the song in Music Nerd TV to see current stories.");
-      return;
-    }
-
-    async function fetchCompanion() {
-      setLoading(true);
-      setError(null);
-
-      try {
-        // Use the listen count from the QR URL so the companion page fetches
-        // the correct depth tier from the cache (pre-gen'd by Listen.tsx).
-        const serverListenCount = urlListenCount;
-
-        console.log("[Companion] Fetching:", { artist: trackInfo!.artist, title: trackInfo!.title, tier });
-
-        const { data: companionData, error: fnError } = await supabase.functions.invoke(
-          "generate-companion",
-          {
-            body: {
-              artist: trackInfo!.artist,
-              title: trackInfo!.title,
-              album: trackInfo!.album,
-              listenCount: serverListenCount,
-              tier,
-            },
-          }
-        );
-
-        console.log("[Companion] Response:", { data: !!companionData, error: fnError });
-
-        if (fnError) throw new Error(fnError.message);
-        if (!companionData) throw new Error("No data returned from companion API");
-        if (companionData.error) throw new Error(companionData.error);
-        setData(companionData as CompanionData);
-      } catch (e) {
-        console.error("Companion fetch error:", e);
-        setError(e instanceof Error ? e.message : "Failed to load content");
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    fetchCompanion();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawTrackId, tier, retryKey]);
 
   // Derive effective listen count from the data — the cache may return a higher
   // tier than the URL requested, so use the max across URL param and nugget data.
@@ -160,6 +101,7 @@ export default function Companion() {
   // Mirrors the logic in useAINuggets.ts so companion cards aren't blank.
   const enrichedNuggets = useMemo(() => {
     if (!data?.nuggets) return [];
+    if (ref) return data.nuggets; // readStoryReference returns only currently published rows.
     const coverArt = trackInfo?.coverArtUrl;
     const artistImg = artistImage;
     const isReal = (url?: string) => url && !url.includes("dicebear.com");
@@ -174,7 +116,7 @@ export default function Companion() {
       }
       return n;
     });
-  }, [data?.nuggets, trackInfo?.coverArtUrl, trackInfo?.title, artistImage, artistName]);
+  }, [data?.nuggets, ref, trackInfo?.coverArtUrl, trackInfo?.title, artistImage, artistName]);
 
   if (!trackInfo) {
     return (
@@ -183,6 +125,10 @@ export default function Companion() {
       </div>
     );
   }
+
+  const selected = ref && enrichedNuggets[0]?.category;
+  const sections = selected ? [...SECTIONS].sort((a, b) =>
+    Number(b.key === selected) - Number(a.key === selected)) : SECTIONS;
 
   // Return nuggets for a section — show all nuggets up to the effective listen count.
   // Newer listens (higher listenUnlockLevel) appear first so fresh content is prominent.
@@ -262,7 +208,7 @@ export default function Companion() {
             <p className="text-destructive font-semibold">Something went wrong</p>
             <p className="text-sm text-muted-foreground mt-1">{error}</p>
             <button
-              onClick={() => setRetryKey((k) => k + 1)}
+              onClick={retry}
               className="mt-4 px-4 py-2 rounded-full bg-primary/20 text-primary text-sm font-semibold hover:bg-primary/30 transition-colors"
             >
               Try again
@@ -285,7 +231,7 @@ export default function Companion() {
             )}
 
             {/* Three categorized sections — nuggets in a scrollable card per section */}
-            {SECTIONS.map(({ key, label, color }) => {
+            {sections.map(({ key, label, color }) => {
               const visible = getSectionNuggets(key);
               if (visible.length === 0) return null;
 

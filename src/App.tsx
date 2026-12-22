@@ -82,7 +82,7 @@ function AnimatedRoutes() {
             <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
 
             {/* Companion — eagerly loaded (QR-scanned on mobile, must be instant) */}
-            <Route path="/companion/:trackId" element={<Companion />} />
+            <Route path="/companion/:trackId" element={<Companion key={location.hash} />} />
             <Route path="/c/:shortId" element={<CompanionShortRedirect />} />
 
             <Route path="*" element={<NotFound />} />
