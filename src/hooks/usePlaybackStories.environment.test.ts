@@ -9,7 +9,7 @@ import { requestArtistCoverage } from "@/lib/stories/requestArtistCoverage";
 vi.mock("@/lib/stories/buildKind", () => ({ INTERNAL_BUILD: true, PUBLIC_BUILD: false }));
 vi.mock("@/lib/stories/requestArtistCoverage", () => ({ requestArtistCoverage: vi.fn() }));
 vi.mock("@/lib/stories/reader", async importOriginal => ({
-  ...await importOriginal<typeof import("@/lib/stories/reader")>(), STAGING_STORIES: true, readStories: vi.fn(),
+  ...await importOriginal<typeof import("@/lib/stories/reader")>(), STAGING_STORIES: true, SHARED_STORIES: true, readStories: vi.fn(),
 }));
 
 const [track] = stagingTracks(true);

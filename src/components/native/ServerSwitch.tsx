@@ -1,3 +1,4 @@
+import { firstPlayEnabled } from "@/lib/stories/firstPlayEnabled";
 import { useStoriesEnvironment } from "@/hooks/useStoriesEnvironment";
 import { storiesApi, switchStoriesEnvironment, type StoriesEnvironment } from "@/lib/stories/environment";
 import { cn } from "@/lib/utils";
@@ -26,7 +27,7 @@ export default function ServerSwitch() {
       </div>
       <p role="status" className="mt-2 text-center text-[13px] text-white/60">
         {labels[environment]} · {host}
-        {environment === "production" && " · read-only, research requests are off"}
+        {firstPlayEnabled() ? " · Playback can request research" : " · Research requests are off"}
       </p>
     </>
   );

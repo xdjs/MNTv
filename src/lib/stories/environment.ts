@@ -8,7 +8,7 @@ const storageKey = "mntv:stories-environment";
 // Public GET routes only. Neither API gets a key or a session from the app.
 const origins: Record<StoriesEnvironment, string> = {
   staging: PUBLIC_BUILD ? "" : "https://musicnerd-api-staging.vercel.app",
-  production: INTERNAL_BUILD ? "https://api.musicnerd.net" : "",
+  production: PUBLIC_BUILD || INTERNAL_BUILD ? "https://api.musicnerd.net" : "",
 };
 
 const listeners = new Set<() => void>();
@@ -17,6 +17,7 @@ let current: StoriesApi | undefined;
 
 // Staging is the default, as in the earlier fixed build. Only an internal build reads a saved choice.
 function saved(): StoriesEnvironment {
+  if (PUBLIC_BUILD) return "production";
   if (INTERNAL_BUILD) {
     try {
       if (localStorage.getItem(storageKey) === "production") return "production";

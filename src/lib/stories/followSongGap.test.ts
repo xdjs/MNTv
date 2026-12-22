@@ -4,7 +4,7 @@ vi.mock("./waitForStoryPoll", () => ({ waitForStoryPoll: async () => undefined }
 const { followSongGap, songGapKey } = await import("./followSongGap");
 
 const signal = new AbortController().signal;
-const story = (id: string) => ({ id }) as never;
+const story = (id: string) => ({ id, kind: id.startsWith("s") ? "track" : "artist" }) as never;
 const song = "t".repeat(22);
 const gapOf = (refresh = vi.fn()) => ({ artistId: "kygo", title: "Remind Me to Forget", song, refresh });
 const feed = (over: object = {}) => ({ stories: [story("a1"), story("a2")], generating: false, songGap: gapOf(), ...over });

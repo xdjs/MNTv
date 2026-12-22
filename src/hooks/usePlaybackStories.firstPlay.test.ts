@@ -6,7 +6,7 @@ import { stagingTracks } from "@/lib/stories/stagingCatalog";
 const auth = vi.hoisted(() => ({ getSession: vi.fn(), invoke: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { auth, functions: auth } }));
 vi.mock("@/lib/stories/reader", async load => ({
-  ...await load<typeof import("@/lib/stories/reader")>(), STAGING_STORIES: true,
+  ...await load<typeof import("@/lib/stories/reader")>(), STAGING_STORIES: true, SHARED_STORIES: true,
 }));
 
 const artistId = "aaaaaaaa-0000-4000-8000-aaaaaaaaaaaa";

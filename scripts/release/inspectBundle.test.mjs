@@ -6,7 +6,7 @@ import test from 'node:test';
 import { bundleKind, inspectBundle } from './inspectBundle.mjs';
 
 const stagingApi = 'fetch("https://musicnerd-api-staging.vercel.app"+path)';
-const productionApi = 'fetch("https://api.musicnerd.net"+path)';
+const productionApi = 'fetch("https://api.musicnerd.net"+path); throw Error("Unexpected Stories artist"); invoke("recording-artists")';
 const serverSwitch = 'localStorage.getItem("mntv:stories-environment");label="API environment"';
 
 function bundle(...scripts) {
@@ -21,9 +21,11 @@ test('a public bundle is production-only', () => {
   assert.deepEqual(inspectBundle(bundle(productionApi), 'public'), []);
   assert.deepEqual(inspectBundle(bundle(productionApi, stagingApi), 'public'),
     ['assets/chunk-1.js contains the staging Music Nerd API (musicnerd-api-staging)']);
-  assert.deepEqual(inspectBundle(bundle('host==="staging.mntv.musicnerd.net"'), 'public'),
-    ['assets/chunk-0.js contains the staging TV host (staging.mntv.musicnerd.net)']);
-  assert.equal(inspectBundle(bundle(serverSwitch), 'public').length, 2);
+  assert.deepEqual(inspectBundle(bundle(productionApi,'host==="staging.mntv.musicnerd.net"'), 'public'),
+    ['assets/chunk-1.js contains the staging TV host (staging.mntv.musicnerd.net)']);
+  assert.equal(inspectBundle(bundle(productionApi,serverSwitch), 'public').length, 2);
+  assert.ok(inspectBundle(bundle('fetch("https://api.musicnerd.net/photo")'), 'public').length);
+  assert.ok(inspectBundle(bundle(productionApi, "1347421223:1460045044:QZARB1844151"), 'public').length);
 });
 
 test('a staging or preview bundle may read staging but has no switch', () => {

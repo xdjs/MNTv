@@ -7,7 +7,7 @@ import { readArtistUpdates } from "@/lib/stories/reader";
 
 vi.mock("@/lib/stories/buildKind", () => ({ INTERNAL_BUILD: true, PUBLIC_BUILD: false }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: vi.fn() } } }));
-vi.mock("@/lib/stories/reader", () => ({ STAGING_STORIES: true, readArtistUpdates: vi.fn() }));
+vi.mock("@/lib/stories/reader", () => ({ STAGING_STORIES: true, SHARED_STORIES: true, readArtistUpdates: vi.fn() }));
 
 // jsdom has neither helper. The rail only needs its own controller here.
 vi.stubGlobal("AbortSignal", Object.assign(AbortSignal, {

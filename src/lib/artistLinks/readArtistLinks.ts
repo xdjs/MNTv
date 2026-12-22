@@ -1,5 +1,6 @@
 import { storiesApi } from "@/lib/stories/environment";
-import { playbackRequest } from "@/lib/stories/playback";
+import { applePageCredit, type ArtistSong } from "@/lib/stories/applePageCredit";
+export type { ArtistSong } from "@/lib/stories/applePageCredit";
 import { resolveArtist, sameLabel, type ArtistCredit } from "@/lib/stories/reader";
 import { appleArtists } from "@/lib/stories/stagingCatalog";
 import { untilSwitched } from "@/lib/stories/untilSwitched";
@@ -16,26 +17,6 @@ export function artistLinksCredit(name: string, id: string | undefined, apple: b
   if (credit && sameLabel(credit.name, name)) return credit;
 }
 
-/** One of the artist's own songs on the page: the song's recording says who the artist is. */
-export type ArtistSong = { uri: string; title: string; artist: string };
-
-/**
- * An Apple Music artist with no reviewed binding, identified the way the
- * player identifies a song: one of their own songs, by its recording code,
- * gives the artist credited first on it. Only a song credited to this artist
- * alone is tried, and the answer must carry the same name: never a
- * collaborator, and never a match by display name alone.
- */
-async function appleCredit(name: string, songs: ArtistSong[], signal: AbortSignal): Promise<ArtistCredit | undefined> {
-  const own = songs.filter(song => song.uri.startsWith("apple:song:") && sameLabel(song.artist, name)).slice(0, 3);
-  for (const song of own) {
-    const request = await playbackRequest({ uri: song.uri, artist: song.artist, title: song.title },
-      signal, async () => null).catch(() => undefined);
-    if (signal.aborted) return;
-    if (request && sameLabel(request.credit.name, name)) return request.credit;
-  }
-}
-
 /**
  * The artist's links from the Music Nerd API. Two public GETs, both without
  * credentials: the exact read-only catalog-ID lookup the Stories reader
@@ -43,7 +24,7 @@ async function appleCredit(name: string, songs: ArtistSong[], signal: AbortSigna
  */
 export async function readArtistLinks(name: string, id: string | undefined, apple: boolean,
   signal: AbortSignal, songs: ArtistSong[] = []): Promise<ArtistLinkSections> {
-  const credit = artistLinksCredit(name, id, apple) ?? (apple && id ? await appleCredit(name, songs, signal) : undefined);
+  const credit = artistLinksCredit(name, id, apple) ?? (apple && id ? await applePageCredit(name, id, songs, signal) : undefined);
   if (!credit || signal.aborted) return NO_ARTIST_LINKS;
   const api = storiesApi();
   const artistId = await resolveArtist(api, credit, signal);

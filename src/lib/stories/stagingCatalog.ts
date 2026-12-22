@@ -1,3 +1,4 @@
+import { PUBLIC_BUILD } from "./buildKind";
 import { buildListenRoute } from "@/lib/listenRoute";
 import type { ArtistCredit } from "./reader";
 
@@ -8,7 +9,7 @@ const dutchyyy = { name: "Dutchyyy", provider: "spotify", id: "5RUy3e0zVDPXCvJCA
 const fleetwood = { name: "Fleetwood Mac", provider: "spotify", id: "08GQAI4eElDnROBrJRGE0X" } as const;
 const turnover = { name: "Turnover", provider: "spotify", id: "0gLjJuczGWhqKVMmVpIT52" } as const;
 
-export const appleArtists = new Map<string, ArtistCredit>([
+export const appleArtists = new Map<string, ArtistCredit>(PUBLIC_BUILD ? [] : [
   // Dutchyyy has a second, unbound Apple URL in a staging fixture.
   // Limit playback to the specific recordings verified below.
   ["158038", fleetwood],
@@ -21,7 +22,7 @@ export const appleArtists = new Map<string, ArtistCredit>([
 // Additional verified recordings from the reference artists. These are
 // identity checks only, never suggestions or story content. The artist ID
 // alone is insufficient for namesakes, alternate editions and duplicate rows.
-const recordings = new Map<string, ArtistCredit>([
+const recordings = new Map<string, ArtistCredit>(PUBLIC_BUILD ? [] : [
   ["1347421223:1460045044:QZARB1844151", { name: "Dutchyyy", provider: "spotify", id: "5RUy3e0zVDPXCvJCA3TUXi" }],
   ["1753189852:1080037462:USA2P2020314", { name: "LATASHÁ", provider: "spotify", id: "2lW1SPnxy7JqGV84TcSINi" }],
   ["1737327438:1005310754:GX8LD2499977", { name: "Sound of Fractures", provider: "spotify", id: "4syKpCOJEOnegH5QmuGnKk" }],
@@ -55,6 +56,7 @@ const examples = [
 ];
 
 export function stagingTracks(apple: boolean) {
+  if (PUBLIC_BUILD) return [];
   return examples.map(row => {
     const uri = apple ? "apple:song:" + row.apple : "spotify:track:" + row.spotify;
     const title = !apple && "spotifySuffix" in row ? row.title + row.spotifySuffix : row.title;

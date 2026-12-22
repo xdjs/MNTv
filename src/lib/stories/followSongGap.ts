@@ -1,6 +1,6 @@
-import type { PublishedStory, StoryFeed } from "./reader";
+import type { StoryFeed } from "./reader";
 import type { Outcome } from "./requestArtistCoverage";
-import { currentCard } from "./currentCard";
+import { storyArrivals } from "./storyArrivals";
 import { withStoryDeadline } from "./withStoryDeadline";
 import { waitForStoryPoll } from "./waitForStoryPoll";
 
@@ -29,8 +29,7 @@ export async function followSongGap(
   const gap = initial.songGap;
   const key = songGapKey(initial);
   if (!gap || signal.aborted) return;
-  const shown = initial.stories.map(story => story.id);
-  const arrived = new Set<string>();
+  const update = storyArrivals(initial.stories);
   let writing = initial.generating;
   try {
     for (let round = 0; round < 2; round++) {
@@ -50,28 +49,8 @@ export async function followSongGap(
         if (signal.aborted) return;
         current = await withStoryDeadline(signal, gap.refresh);
         if (signal.aborted) return;
-        // The cards on screen keep their order. New ones come next: straight after the card
-        // being read, so the song's stories are the listener's next card and nothing moves
-        // under them (Pete, 2026-12-21). With no card up yet, they lead.
-        const fresh = current.stories.filter(story => !shown.includes(story.id));
-        const kept = shown.flatMap(id => current.stories.find(story => story.id === id) ?? []);
-        // They arrive one at a time: each joins the ones before it, so the song's cards stay
-        // together, and never behind a card the listener has already moved past them to.
-        // The song's own come before any about its album, whichever was saved first: they go in
-        // ahead of an album card that is still to come, and never ahead of the card being read.
-        const stories: PublishedStory[] = [...kept];
-        const index = (id: string) => stories.findIndex(story => story.id === id);
-        const own = fresh.filter(story => !story.ofAlbum);
-        const firstNew = stories.findIndex(story => arrived.has(story.id));
-        const lastOwn = stories.findLastIndex(story => arrived.has(story.id) && !story.ofAlbum);
-        stories.splice(Math.max(index(currentCard()) + 1, lastOwn + 1, firstNew), 0, ...own);
-        for (const story of own) arrived.add(story.id);
-        const last = stories.findLastIndex(story => arrived.has(story.id));
-        stories.splice(Math.max(index(currentCard()), last) + 1, 0, ...fresh.filter(story => story.ofAlbum));
-        for (const story of fresh) arrived.add(story.id);
-        const added = fresh.length > 0;
-        shown.splice(0, shown.length, ...stories.map(story => story.id));
-        if (added || !current.generating) apply({ ...current, stories });
+        const { stories, changed } = update(current.stories);
+        if (changed || !current.generating) apply({ ...current, stories });
         if (!current.generating) break;
       }
       // Done, unless the job that just ended was not this song's and the song is still owed.

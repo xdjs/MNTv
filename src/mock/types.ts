@@ -35,6 +35,7 @@ export type Track = {
 };
 
 export type Source = {
+  storyRef?: import("@/lib/stories/storyReference").StoryReference;
   id: string;
   type: "youtube" | "article" | "interview";
   title: string;
