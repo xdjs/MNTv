@@ -4,6 +4,10 @@ Public TV reads published stories from the production Music Nerd API. Vercel pre
 
 A verified recording uses song stories first, then album context, collaborations and artist stories. Keep the current card steady as new evidence arrives. A track card can describe a song without repeating the title. Give it an album label only for actual album context. A missing provider binding or failed read never starts research.
 
+On Spotify web, start a song on a different device and open its **Playing on** shortcut. Refresh the listening page, skip on the other device, then interrupt with a non-song item. The recording, stories and progress should follow Spotify. Ads clear the cards. This view leaves transport with the other device until you select **Play here instead** or pick a new song.
+
+On web, pick a song partway through an Apple Music or Spotify album. Next, Previous and the natural end of a song use the catalog order from that album. Leave the listening page and confirm the small player carries on through the album. Selecting another source must not restart that queue. Native playback stays with the device queue.
+
 ## Walkthrough
 
 On the web, sign in, open **Browse**, and scroll to **Demo Tracks**. On iPhone, open **Demo Stories** on Home. Each selection uses real catalog metadata and makes a fresh API read. There are no story fixtures in the player.
@@ -19,14 +23,14 @@ On mobile, swipe up to read, use the heart to save the ID for the session and ta
 
 ## Identity and selection
 
-1. Check the playback URI, artist, title and available album against the provider credit. Use a matching single Spotify credit from playback or the provider catalog. The Music Nerd artist lookup takes no Apple ID. The reviewed set in `src/lib/stories/stagingCatalog.ts` is checked first. Any other Apple Music song is matched by its ISRC: the `spotify-recording` function returns the one Spotify artist credited on every Spotify edition of that recording, and the app uses it only when the name equals Apple's artist credit. A shared credit, a disagreement between editions or a missing ISRC leaves the song unmatched. The function needs its own Supabase deploy before this works. The Dutchyyy Apple link is ambiguous on staging, so only exact reviewed recordings are mapped. For the two verified Rumours recordings above, send the title without Spotify's remaster suffix. Preserve edition text elsewhere.
-2. Use `GET /api/artists?name=<encoded provider reference>&readOnly=true` on `https://musicnerd-api-staging.vercel.app`. Send a Spotify artist URI or Deezer artist URL. Require a single existing Music Nerd UUID with the matching provider ID and artist label. Never use a bare name to create or infer an artist.
+1. Match the playback URI, artist, title and available album against the provider credit. Spotify can supply a single credit from playback or a full catalog response. Apple Music supplies the song ID, credited artist IDs and ISRC. Check these through `recording-artists` first, then try `spotify-recording` if needed. Accept collaborators only when credited. On Apple artist pages, links and stories share a check of up to three of the artist's own songs against the page ID. Review builds also include a few verified catalog bindings. For the two reviewed Rumours recordings, remove Spotify's remaster suffix from the query. Preserve edition text elsewhere.
+2. Use `GET /api/artists?name=<encoded provider reference>&readOnly=true` on the active API. Send a Spotify artist URI or Deezer artist URL. Require a single existing Music Nerd UUID with the matching provider ID and artist label. Never use a bare name to create or infer an artist.
 3. Request `GET /api/artist/{uuid}/stories?track=Dreams&album=Rumours` for playback. Artist surfaces omit both parameters. Use the default grouped response and check its artist UUID. Only send public lookup data, without listener credentials.
-4. Use the first group with readable, cited cards in song, album, artist, then discovery order. Keep support actions separate from editorial cards. Missing identity or content yields an empty state. A failed Stories request has its own error state. There was no populated album example in the initial staging check, so test that fallback with the reader tests.
+4. Show cited song and album cards first, followed by stories from the credited artists. Discoveries are a fallback. Keep support actions separate from editorial cards. Missing identity or content yields an empty state. A failed Stories request has its own error state. There was no populated album example in the initial staging check, so test that fallback with the reader tests.
 
 ## First play
 
-The app reads public stories immediately. The existing authenticated relay handles first play only after playback advances. The API verifies the artist and title against a Spotify track ID or ISRC before starting song research. It deduplicates requests, limits concurrent jobs per artist and enforces its shared daily cap. The separate artist research experiment stays outside playback.
+The app reads public stories immediately. The existing authenticated relay handles first play only after playback advances. The API verifies the artist and title against a Spotify track ID or ISRC before starting song research. It deduplicates requests, limits concurrent jobs per artist and enforces its shared daily cap. The separate artist research experiment stays outside playback. Home reads saved stories by default. A staging review may opt in to the three-artist experiment with `VITE_RESEARCH_ON_HOME=true` when first-play research is enabled. The production API is always read-only on Home.
 
 1. Resolve an exact provider credit and read the grouped feed. Wait for positive playback progress on that same URI before submitting. Browsing, failed reads, unverified credits, and malformed data never start research. Available artist stories stay visible while a verified song is researched. A support button or a recommendation alone still leaves room for an artist story. Keep a recommendation available as a fallback when research is off for that artist or the service declines a request at its limit. It never counts as a completed song, album or artist story.
 2. Send the verified Music Nerd artist UUID, the selected environment and, when known, song identifier and title to TV’s `artist-coverage` function. It checks the listener session with Supabase Auth. It repeats a public artist read to catch a job or story that arrived in the meantime. The player and function apply the same rule to recommendations, support and unknown rows.
@@ -41,7 +45,7 @@ The app reads public stories immediately. The existing authenticated relay handl
 - First-play research is on by default for every artist, on whichever API the app is reading (Pete, 2026-12-18). Set `STORIES_STAGING_RESEARCH=off` or `STORIES_PRODUCTION_RESEARCH=off` on the function to stop new requests for that API. Set `STORIES_STAGING_ARTISTS` or `STORIES_PRODUCTION_ARTISTS` to a comma-separated list of artist UUIDs to limit it to those artists. A missing key disables that API.
 - A build turns the client side off with `VITE_AUTO_ARTIST_STORIES=false`.
 - The function drives the job itself on both APIs. If production's scheduler claims a phase first, the function stops and the scheduler finishes the job.
-- The player attempts research once per artist while mounted. The server's existing job queue deduplicates concurrent requests. The API cap is a job limit, not a dollar budget. Confirm the effective cap and relay settings before release. Confirm the final grouped read, including when zero drafts passed the source check. Do not repeat Generate to force a result.
+- The player remembers requests per recording, artist and API while mounted. At most three artists are selected for a shared song. The server's existing job queue deduplicates concurrent requests. The API cap is a job limit, not a dollar budget. Confirm the effective cap and relay settings before release. Confirm the final grouped read, including when zero drafts passed the source check. Do not repeat Generate to force a result.
 - Run `npm test` and `deno test --no-lock supabase/functions/artist-coverage` for simulated transports. Before release, confirm a real empty artist, a saved card, a competing request, a failed read and the same ID and citation across Web and playback. Production needs production routing, separate credentials, a production-built candidate and explicit approval.
 
 ## Scope
@@ -60,9 +64,9 @@ place. Keep the original bundle ID `net.musicnerd.mntv.prototype`, the
 `mntv-proto://spotify-callback`. The temporary MNTV Stories app is retired.
 Someone who only used that install may need to choose a service again.
 
-Apple Music uses the system player so Home can follow the current song.
-Opening a story should preserve playback and position. Starting a new
-single song from search sets a new queue in the Music app.
+MNTV uses MusicKit's application player for its own selections, including a song picked from an album. The album queue starts at the chosen recording. A new selection supersedes any pending one. Changing to Spotify stops only the MNTV queue. The system player continues to report songs started in the Music app. Opening a story preserves playback and position.
+
+On a subscribed phone, test an immediate Next, Previous, pause, seek and natural advance, then background playback, lock screen controls and force quit. Quit should end app-owned playback. Check the Music app separately, including switching back to it while MNTV is paused. Spotify App Remote controls the separate Spotify app. See [the web connection check](apple-web-connection.md) for browser sign-in.
 
 When Apple supplies no recent albums or playlists, Home uses up to 12
 playable songs from the already authorized music library. It shows
@@ -83,9 +87,7 @@ Check the following on a phone before distribution.
 3. Play an example and a song from your own library. Both should follow the
    same playback rules. Check that Next can leave the examples. A song
    without a verified artist match should still play. Spotify App Remote
-   reports a primary artist without the full credit list. For recordings
-   outside the reviewed set, verify that artist against the live song and
-   read only the artist feed. This path cannot queue research.
+   reports a primary artist. Use the native catalog response only for the same active track and verify the full credit, name and album. An incomplete or conflicting catalog reply can show the verified artist feed only. It cannot request song research.
 4. Switch services in Profile. Check that the player, search and Home all
    switch and that a delayed response from the old service cannot replace
    the new song. Check logout and a second launch. Confirm Spotify sign-in
@@ -129,7 +131,9 @@ names the current API and its host, and offers **Staging** and
 **Production**. The choice is kept in `localStorage` under
 `mntv:stories-environment` and survives a restart. A first launch starts
 on staging, the same as the earlier fixed build, because the reviewed
-recordings and the research trial live there.
+recordings and the research trial live there. The switch reports whether this
+build can request first-play research. The server can still decline a request
+for either environment.
 
 | | Staging | Production |
 | --- | --- | --- |
@@ -178,7 +182,7 @@ Check the following on a phone with an internal build.
 
 ## Additional listening checks
 
-The existing cross-service review matched these Apple recordings by ISRC,
+Review builds only. The existing cross-service review matched these Apple recordings by ISRC,
 artist credit, title and duration. On playback, require the exact Apple
 song ID, single artist ID and ISRC plus a consistent name and song metadata.
 Use the verified Spotify artist ID to look up the public Music Nerd artist

@@ -41,6 +41,7 @@ export function useArtistImage(artistName: string, fallbackUrl: string): string 
   });
 
   useEffect(() => {
+    if (!artistName) return;
     // Check cache (respecting TTL)
     const entry = imageCache.get(artistName);
     if (entry) {

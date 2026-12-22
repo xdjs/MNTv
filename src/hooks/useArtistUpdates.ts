@@ -1,4 +1,4 @@
-import { readArtistUpdates, STAGING_STORIES } from "@/lib/stories/reader";
+import { readArtistUpdates, SHARED_STORIES } from "@/lib/stories/reader";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import type { FactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -213,7 +213,7 @@ export function useArtistUpdates(
   const artistIds = profile?.artistIds ?? {};
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    if (!STAGING_STORIES) return;
+    if (!SHARED_STORIES) return;
     const recheck = () => setRefresh(value => value + 1);
     document.addEventListener("visibilitychange", recheck);
     window.addEventListener("focus", recheck);
@@ -222,11 +222,13 @@ export function useArtistUpdates(
       window.removeEventListener("focus", recheck);
     };
   }, []);
-  const topArtistsSig = JSON.stringify(rotatedArtists.map((name) => [name, artistIds[name]]));
+  const songs = apple && SHARED_STORIES ? (profile?.trackImages ?? []).slice(0, 15)
+    .map(({ uri, title, artist }) => ({ uri, title, artist })) : [];
+  const topArtistsSig = JSON.stringify([rotatedArtists.map(name => [name, artistIds[name]]), songs]);
 
   useEffect(() => {
     setReadFrom(environment);
-    if (!rotatedArtists.length || STAGING_STORIES && document.hidden) {
+    if (!rotatedArtists.length || SHARED_STORIES && document.hidden) {
       setLoading(false);
       setGroups([]);
       setReadyCount(0);
@@ -247,12 +249,12 @@ export function useArtistUpdates(
     async function fetchOne(artist: string): Promise<void> {
       const artistId = artistIds[artist];
       const key = `${apple}::${storefront}::${artist}::${artistId ?? ""}::${tier}`;
-      if (!STAGING_STORIES && inFlightRef.current.has(key)) return;
+      if (!SHARED_STORIES && inFlightRef.current.has(key)) return;
       inFlightRef.current.add(key);
       try {
-        if (STAGING_STORIES) {
+        if (SHARED_STORIES) {
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
-          const updates = await readArtistUpdates(artist, artistId, apple, signal);
+          const updates = await readArtistUpdates(artist, artistId, apple, signal, songs);
           if (!cancelled) setGroups(prev => prev.map(g => g.artistName === artist ? { ...g, updates } : g));
           return;
         }

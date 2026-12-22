@@ -1,4 +1,4 @@
-import { STAGING_STORIES } from "@/lib/stories/reader";
+import { SHARED_STORIES } from "@/lib/stories/reader";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useUserProfile } from "@/hooks/useMusicNerdState";
 import { usePreGeneratedStories, type Story } from "@/hooks/usePreGeneratedStories";
@@ -69,7 +69,7 @@ export function StoriesProvider({ children }: { children: ReactNode }) {
   // already keys off trackImages content; this is the simplest way to
   // route the new source through without changing the hook's signature.
   const profileForPreGen = useMemo(() => {
-    if (STAGING_STORIES || !preGenAllowed || !profile) return null;
+    if (SHARED_STORIES || !preGenAllowed || !profile) return null;
     return { ...profile, trackImages: sourceResult.tracks };
   }, [preGenAllowed, profile, sourceResult.tracks]);
 

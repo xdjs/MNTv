@@ -1,3 +1,5 @@
+import { useWebAlbum } from "@/hooks/useWebAlbum";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { createContext, useContext, useRef, useState, useCallback, useEffect, useMemo, type ReactNode } from "react";
 import { useSpotifyToken } from "@/hooks/useSpotifyToken";
@@ -11,7 +13,7 @@ import { AppleNativePlaybackEngine } from "@/lib/engines/AppleNativePlaybackEngi
 import { usePlayerGateOpen } from "@/lib/native/playerGate";
 import { SpotifyRemote, isNativeApp } from "@/lib/native/spotifyRemote";
 import { getServiceFromUri } from "@/lib/trackUri";
-import { STAGING_STORIES } from "@/lib/stories/reader";
+import { SHARED_STORIES } from "@/lib/stories/reader";
 import type { PlaybackEngine, ServiceType } from "@/lib/engines/types";
 import type { Nugget, Source } from "@/mock/types";
 
@@ -45,6 +47,7 @@ export type ActivePlayer = ServiceType;
 
 export interface TrackMeta {
   trackId: string;
+  route?: string;
   title: string;
   artist: string;
   coverArtUrl: string;
@@ -68,6 +71,7 @@ interface PlayerState {
   isExternalListenMode: boolean;
   /** Undefined until a playback report. Null when the player explicitly leaves music. */
   spotifyStateTrack: SpotifyStateTrack | null | undefined;
+  unavailableItem?: boolean;
   /** Whether the NowPlayingBar has d-pad focus (shared between Browse/NowPlayingBar) */
   nowPlayingFocused: boolean;
   /** Which element within NowPlayingBar is focused (0=track-info, 1=prev, 2=play, 3=next) */
@@ -82,6 +86,8 @@ interface PlayerActions {
   setOnEnded: (cb: (() => void) | null) => void;
   /** Push current route to history so prev button works across navigations. */
   pushTrackHistory: (route: string) => void;
+  albumPrevious: boolean;
+  stepAlbum: (direction: 1 | -1, from?: string | null) => boolean;
   /** Pop and return the previous track route. */
   popTrackHistory: () => string | null;
   play: () => void;
@@ -89,8 +95,6 @@ interface PlayerActions {
   toggle: () => void;
   seek: (seconds: number) => void;
   stop: () => void;
-  /** Toggle external listen mode (skip auto-play for external device playback) */
-  setExternalListenMode: (mode: boolean) => void;
   /** In-memory nugget cache — survives navigation between pages */
   getNuggetCache: (key: string) => CachedNuggets | undefined;
   setNuggetCache: (key: string, entry: CachedNuggets) => void;
@@ -148,22 +152,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [activePlayer, setActivePlayer] = useState<ActivePlayer>("none");
   const [currentTrackUri, setCurrentTrackUri] = useState<string | null>(null);
   const [currentTrack, setCurrentTrack] = useState<TrackMeta | null>(null);
+  const [unavailableItem, setUnavailableItem] = useState(false);
   const [spotifyStateTrack, setSpotifyStateTrack] = useState<SpotifyStateTrack | null>();
   const onEndedRef = useRef<(() => void) | null>(null);
+  const backgroundEnd = useRef<() => void>();
+  const onWebEnd = useCallback(() => (onEndedRef.current ?? backgroundEnd.current)?.(), []);
 
   // Stable ref for track URI (avoids stale closures)
   const currentTrackUriRef = useRef<string | null>(null);
   currentTrackUriRef.current = currentTrackUri;
 
   // External playback detection — Spotify-only (Apple Music has no cross-device API)
-  const [isExternalListenMode, setIsExternalListenMode] = useState(false);
+  // Preserve follow mode across a refresh and browser history. A new
+  // selection has no flag and takes ownership of playback as usual.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const isExternalListenMode = location.pathname.startsWith("/listen/") &&
+    location.state?.followSpotify === true && !isNativeApp() && profile?.streamingService === "Spotify";
   const externalTrack = useCurrentlyPlaying({
     suppressPolling: activePlayer !== "none" || profile?.streamingService !== "Spotify" || isNativeApp(),
     ownDeviceId: spDeviceId,
   });
-  const setExternalListenMode = useCallback((mode: boolean) => {
-    setIsExternalListenMode(mode);
-  }, []);
 
   // In-memory nugget cache (useRef — no re-renders)
   const nuggetCacheRef = useRef<Map<string, CachedNuggets>>(new Map());
@@ -274,6 +283,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setCurrentTrackUri(null);
     setCurrentTrack(null);
     setSpotifyStateTrack(undefined);
+    setUnavailableItem(false);
     setActivePlayer("none");
     setSpTime(0);
     setSpDuration(0);
@@ -286,8 +296,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // Determine which engine to create based on profile service + token.
     // Apple Music and Spotify are mutually exclusive — only one engine at a time.
 
-    // PROTOTYPE: inside the iOS shell, Apple Music plays through the Apple
-    // Music app (native MusicKit). No MusicKit JS, so no token gate.
+    // MusicKit owns MNTV's iOS queue and follows the Music app when it takes over.
     if (service === "Apple Music" && isNativeApp()) {
       const am = new AppleNativePlaybackEngine({
         onReady: () => {
@@ -302,6 +311,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         onError: (message) => toast.error(message),
       });
       const unsubState = am.onStateChange((state) => {
+        setUnavailableItem(!!state.unavailableItem);
         setSpPlaying(state.isPlaying);
         setSpTime(state.currentTime);
         if (state.duration != null) setSpDuration(state.duration);
@@ -346,9 +356,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           setSpTime(state.currentTime);
           if (state.duration != null) setSpDuration(state.duration);
         });
-        unsubEnd = am.onTrackEnd(() => {
-          onEndedRef.current?.();
-        });
+        unsubEnd = am.onTrackEnd(onWebEnd);
 
         // Assign ref BEFORE init so the upgrade-to-engine effect can read
         // engineRef.current?.service when spReady flips later.
@@ -389,6 +397,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           toast("Opened in Spotify", { description: "Spotify Free can't pick a single song here. Start it in Spotify and MNTV will follow." }),
       });
       const unsubState = ar.onStateChange((state) => {
+        setUnavailableItem(!!state.unavailableItem);
         setSpPlaying(state.isPlaying);
         setSpTime(state.currentTime);
         if (state.duration != null) setSpDuration(state.duration);
@@ -418,13 +427,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       });
 
       const unsubState = sp.onStateChange((state) => {
+        setUnavailableItem(!!state.unavailableItem);
         setSpPlaying(state.isPlaying);
         setSpTime(state.currentTime);
         if (state.duration != null) setSpDuration(state.duration);
       });
-      const unsubEnd = sp.onTrackEnd(() => {
-        onEndedRef.current?.();
-      });
+      const unsubEnd = sp.onTrackEnd(onWebEnd);
 
       // Assign ref BEFORE init so the upgrade-to-engine effect can read
       // engineRef.current?.service when spReady flips later.
@@ -501,12 +509,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setActivePlayer(spReady && trackUri && engineService ? engineService : "none");
   }, [spReady]);
 
+  const { hasPrevious: albumPrevious, step: stepAlbum } = useWebAlbum({
+    current: currentTrackUri, service, load: loadTrack, describe: setCurrentTrack, remember: pushTrackHistory,
+  });
+  useEffect(() => {
+    backgroundEnd.current = () => { stepAlbum(1); };
+    return () => { backgroundEnd.current = undefined; };
+  }, [stepAlbum]);
+
   /** Adopt a track already reported by the active SDK without restarting it.
    * Apple Music can have the selected song loaded before Listen opens. */
   const syncExternalTrack = useCallback((trackUri: string) => {
     const service = engineRef.current?.service;
     if (!service || service === "none" || getServiceFromUri(trackUri) !== service) return;
-    if (service !== "spotify" && !STAGING_STORIES) return;
+    if (service !== "spotify" && !SHARED_STORIES) return;
     setCurrentTrackUri(trackUri);
     currentTrackUriRef.current = trackUri;
     hasAutoPlayedRef.current = true;
@@ -546,6 +562,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggle = useCallback(() => {
+    if (isExternalListenMode) {
+      if (externalTrack) navigate(location.pathname + location.search, { replace: true, state: null });
+      return;
+    }
     if (activePlayer === "none") {
       const engineService = engineRef.current?.service;
       if (currentTrackUri && spReady && engineService) {
@@ -555,7 +575,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (spPlaying) pause(); else play();
-  }, [activePlayer, spPlaying, pause, play, currentTrackUri, spReady]);
+  }, [activePlayer, spPlaying, pause, play, currentTrackUri, spReady, isExternalListenMode, externalTrack, location, navigate]);
 
   const seek = useCallback((seconds: number) => {
     engineRef.current?.seek(seconds);
@@ -576,8 +596,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const value: PlayerContextType = useMemo(() => ({
     isPlaying: spPlaying,
-    currentTime: spTime,
-    duration: spDuration || 0,
+    currentTime: isExternalListenMode ? (externalTrack?.progressMs ?? 0) / 1000 : spTime,
+    duration: isExternalListenMode ? (externalTrack?.durationMs ?? 0) / 1000 : spDuration || 0,
     activePlayer,
     spotifyReady: spReady,
     currentTrackUri,
@@ -585,12 +605,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     prevTrackRoute,
     externalPlayback: externalTrack,
     isExternalListenMode,
-    spotifyStateTrack,
+    spotifyStateTrack, unavailableItem,
     nowPlayingFocused,
     nowPlayingFocusIndex,
     setCurrentTrack,
     setOnEnded,
     pushTrackHistory,
+    albumPrevious, stepAlbum,
     popTrackHistory,
     loadTrack,
     syncExternalTrack,
@@ -599,7 +620,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     toggle,
     seek,
     stop,
-    setExternalListenMode,
     getNuggetCache,
     setNuggetCache,
     clearNuggetCache,
@@ -619,9 +639,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setNowPlayingFocusIndex,
   }), [
     spPlaying, spTime, spDuration, activePlayer, spReady, currentTrackUri,
-    currentTrack, prevTrackRoute, externalTrack, isExternalListenMode, spotifyStateTrack, nowPlayingFocused, nowPlayingFocusIndex,
-    setCurrentTrack, setOnEnded, pushTrackHistory, popTrackHistory, loadTrack,
-    syncExternalTrack, play, pause, toggle, seek, stop, setExternalListenMode,
+    currentTrack, prevTrackRoute, externalTrack, isExternalListenMode, spotifyStateTrack, unavailableItem, nowPlayingFocused, nowPlayingFocusIndex,
+    setCurrentTrack, setOnEnded, pushTrackHistory, popTrackHistory, loadTrack, albumPrevious, stepAlbum,
+    syncExternalTrack, play, pause, toggle, seek, stop,
     getNuggetCache, setNuggetCache, clearNuggetCache, markTrackCompleted,
     isTrackCompleted, clearTrackCompleted, getTrackListenCount, setTrackListenCount,
     getCompanionNuggets, appendCompanionNuggets, clearCompanionNuggets,

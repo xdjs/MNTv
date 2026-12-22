@@ -11,6 +11,7 @@ import {
   parseSpotifyAlbum,
   parseAppleAlbum,
 } from "@/lib/routeParsing";
+import { isNativeApp } from "@/lib/native/spotifyRemote";
 import { buildListenRoute } from "@/lib/listenRoute";
 import { withAppleStorefront } from "@/lib/appleStorefront";
 
@@ -234,8 +235,13 @@ function CatalogAlbumInner({
       artist: track.artist, title: track.title, uri: track.uri,
       album: track.album || album.name, art: track.imageUrl || album.imageUrl,
       streamingService: service === "apple" ? "Apple Music" : "Spotify",
-    }));
-  }, [navigate, album.name, album.imageUrl, service]);
+    }), {
+      state: {
+        play: true,
+        ...(!isNativeApp() && { albumSelection: { source: service, album, tracks, index: tracks.indexOf(track) } }),
+      },
+    });
+  }, [navigate, album, tracks, service]);
 
   // The artist link preserves the current service so the user stays in
   // their catalog when drilling up from album → artist.

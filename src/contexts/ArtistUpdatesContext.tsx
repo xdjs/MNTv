@@ -1,4 +1,4 @@
-import { STAGING_STORIES } from "@/lib/stories/reader";
+import { SHARED_STORIES } from "@/lib/stories/reader";
 import { createContext, useContext, type ReactNode } from "react";
 import { useUserProfile } from "@/hooks/useMusicNerdState";
 import {
@@ -55,7 +55,7 @@ export function ArtistUpdatesProvider({ children }: { children: ReactNode }) {
   // cold cache (Pete's "and then trigger the rest of the nuggets to
   // start generating" expectation breaks here too). Held behind the
   // same gate as the fan-out above.
-  useReleasePreGen(groups, STORY_DEPTH, preGenAllowed && !STAGING_STORIES);
+  useReleasePreGen(groups, STORY_DEPTH, preGenAllowed && !SHARED_STORIES);
   return (
     <ArtistUpdatesContext.Provider value={{ groups, loading, totalCount, readyCount }}>
       {children}

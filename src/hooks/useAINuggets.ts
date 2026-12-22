@@ -1,4 +1,4 @@
-import { STAGING_STORIES } from "@/lib/stories/reader";
+import { SHARED_STORIES } from "@/lib/stories/reader";
 import { nuggetCacheKey } from "../../supabase/functions/_shared/nuggetCacheKey";
 import { dropRepeatedNuggets } from "@/lib/dropRepeatedNuggets";
 import { artistUpdatesCacheKey } from "../../supabase/functions/_shared/artistUpdatesCacheKey";
@@ -236,7 +236,7 @@ async function pollForReadyNuggets(
  *  it comes from a hand-curated demo seed (source marked `curated`). */
 export function isShowableNugget(
   nugget: { headline?: string; text?: string },
-  source: { curated?: boolean } | undefined,
+  source: Partial<Pick<Source, "curated" | "url" | "citation">> | undefined,
 ): boolean {
   return source?.curated === true || hasFactEvidence(nugget, source);
 }
@@ -816,7 +816,10 @@ export function useAINuggets(
           for (const event of events) {
             const dataLine = event.split("\n").find((l) => l.startsWith("data: "));
             if (!dataLine) continue;
-            let payload: any;
+            let payload:
+              | { type: "nugget"; nugget: AINuggetData; index: number; totalExpected?: number }
+              | { type: "done"; artistSummary?: string; externalLinks?: typeof aiExternalLinks; noTrackData?: boolean }
+              | { type: "error"; message?: string };
             try {
               payload = JSON.parse(dataLine.slice(6));
             } catch (e) {
@@ -825,7 +828,7 @@ export function useAINuggets(
             }
             if (payload.type === "nugget") {
               aiNuggets.push(payload.nugget);
-              const n = payload.nugget as AINuggetData;
+              const n = payload.nugget;
               const { sourceId, nuggetId } = makeIds(trackId, currentListenCount, payload.index);
               const source = makeSource(sourceId, n.source);
               // Use provisional timestamp during streaming; recalculated after done
@@ -1182,7 +1185,7 @@ export function useAINuggets(
   }, [trackId, artist, title, album, durationSec, tier, regenerateKey, getNuggetCache, setNuggetCache, setTrackListenCount]); // enrichment deliberately excluded — see enrichmentRef above
 
   useEffect(() => {
-    if (STAGING_STORIES) return;
+    if (SHARED_STORIES) return;
     cancelledRef.current = false;
     generate();
     return () => {
@@ -1198,7 +1201,7 @@ export function useAINuggets(
   // "first nugget fast" which only applies to wave 1; waves 2/3 arrive
   // in the background while the user reads wave 1's content.
   useEffect(() => {
-    if (STAGING_STORIES) return;
+    if (SHARED_STORIES) return;
     // The gate lives in shouldFireNextWave (tested). `loading` stays true
     // until wave 1's stream finishes; starting wave 2 earlier made two
     // runs write the same facts (DERBY "100°", 2026-12-08).

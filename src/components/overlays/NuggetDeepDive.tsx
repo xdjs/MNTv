@@ -1,5 +1,6 @@
 import { ensureSupabaseSession } from "@/lib/ensureSupabaseSession";
-import { STAGING_STORIES } from "@/lib/stories/reader";
+import { BookmarkButton } from "@/components/BookmarkButton";
+import { SHARED_STORIES } from "@/lib/stories/reader";
 import { hasFactEvidence } from "../../../supabase/functions/_shared/hasFactEvidence";
 import { useState, useCallback, useRef, useEffect } from "react";
 import RemoteImage from "@/components/RemoteImage";
@@ -38,23 +39,20 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
   const [loading, setLoading] = useState(false);
   const [focusIndex, setFocusIndex] = useState(0);
 
-  const buttonRefs = [useRef<HTMLButtonElement>(null), useRef<HTMLAnchorElement>(null), useRef<HTMLButtonElement>(null)];
+  const buttonRefs = [useRef<HTMLButtonElement>(null), useRef<HTMLAnchorElement | HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
   const contentScrollRef = useRef<HTMLDivElement>(null);
-  const buttonCount = !STAGING_STORIES && source?.url ? 3 : 2;
+  const buttonCount = SHARED_STORIES || source?.url ? 3 : 2;
 
-  // Auto-focus first button on mount
   useEffect(() => {
     buttonRefs[0].current?.focus();
   }, []);
 
-  // Re-focus after content swap
   useEffect(() => {
     const idx = Math.min(focusIndex, buttonCount - 1);
     const ref = buttonRefs[buttonCount === 3 ? idx : (idx === 0 ? 0 : 2)];
     ref.current?.focus();
   }, [currentView, loading]);
 
-  // D-pad keyboard navigation
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.key === "Backspace") {
@@ -85,10 +83,8 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
         e.preventDefault();
         const el = contentScrollRef.current;
         if (el && el.scrollTop > 0) {
-          // Scroll up within current content
           el.scrollBy({ top: -80, behavior: "smooth" });
         } else {
-          // At top of scroll — navigate to previous entry
           setCurrentView(prev => {
             if (prev === 'original') return prev;
             if (prev === 0) return 'original';
@@ -122,7 +118,7 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
   }, [onClose, buttonCount, source?.url, entries.length]);
 
   const explore = useCallback(async () => {
-    if (STAGING_STORIES) {
+    if (SHARED_STORIES) {
       if (isSafeUrl(source?.url)) window.open(source.url, "_blank", "noopener,noreferrer");
       return;
     }
@@ -219,6 +215,7 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
         animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
         exit={{ opacity: 0, scale: 0.7, x: 100, y: 30, transition: { duration: 0.25, ease: [0.4, 0, 1, 1] } }}
         transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+        style={{ backgroundColor: SHARED_STORIES ? "hsl(0 0% 0% / 0.76)" : undefined }}
         className="apple-glass relative max-h-[80vh] md:max-h-[65vh] flex flex-col rounded-3xl overflow-hidden shadow-[0_8px_60px_hsl(0_0%_0%/0.35)]"
       >
         {/* Header */}
@@ -226,7 +223,7 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
           <MusicNerdLogo size={28} glow />
           <div className="flex-1 min-w-0">
             <span className="text-xs font-semibold uppercase tracking-widest text-primary">
-              {STAGING_STORIES && nugget.kind === "context" ? "The album" : kindLabels[nugget.kind] || nugget.kind}
+              {nugget.kindLabel || (SHARED_STORIES && nugget.kind === "context" ? "The album" : kindLabels[nugget.kind] || nugget.kind)}
             </span>
             <p className="text-xs md:text-sm text-muted-foreground mt-0.5 truncate">
               {artist} — {trackTitle}
@@ -356,11 +353,14 @@ export default function NuggetDeepDive({ nugget, source: originalSource, artist,
             disabled={loading}
             className="flex items-center gap-1.5 md:gap-2 rounded-xl bg-primary/15 px-4 py-2.5 md:px-6 md:py-3 text-sm md:text-base font-medium text-primary transition-all hover:bg-primary/25 disabled:opacity-50 tv-focus-visible"
           >
-            {STAGING_STORIES ? <ExternalLink size={16} /> : <ChevronRight size={16} />}
-            {entries.length === 0 ? "Tell me more" : "Keep exploring"}
+            {SHARED_STORIES ? <ExternalLink size={16} /> : <ChevronRight size={16} />}
+            {SHARED_STORIES ? "View source" : entries.length === 0 ? "Tell me more" : "Keep exploring"}
           </button>
 
-          {!STAGING_STORIES && isSafeUrl(source?.url) && (
+          {SHARED_STORIES ? (
+            <BookmarkButton expanded key={nugget.id} activeNugget={nugget} activeSource={source}
+              artist={artist} trackTitle={trackTitle} ref={buttonRefs[1] as React.RefObject<HTMLButtonElement>} />
+          ) : isSafeUrl(source?.url) && (
             <a
               ref={buttonRefs[1] as React.RefObject<HTMLAnchorElement>}
               href={source.url}

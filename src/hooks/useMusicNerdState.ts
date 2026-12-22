@@ -1,5 +1,5 @@
 import { isNativeApp } from "@/lib/native/spotifyRemote";
-import { STAGING_STORIES } from "@/lib/stories/reader";
+import { SHARED_STORIES } from "@/lib/stories/reader";
 import { useState, useCallback, useEffect, useMemo } from "react";
 import { useChosenService } from "@/lib/native/service";
 import type { UserProfile } from "@/mock/types";
@@ -32,7 +32,7 @@ export function clearStoredProfile(): void {
 // ── DB profile sync ───────────────────────────────────────────────────────────
 // Accept userId as a param — callers obtain it from AuthContext (no extra getSession() calls).
 
-interface TasteData {
+type TasteData = {
   topArtists?: string[];
   topTracks?: string[];
   artistImages?: Record<string, string>;
@@ -44,7 +44,7 @@ interface TasteData {
   /** ISO timestamp of the last successful Spotify-taste fetch. Persisted
    *  inside the per-service blob so the DB column shape stays unchanged. */
   refreshedAt?: string;
-}
+};
 
 /** Legacy localStorage payload shape. Pre-rename profiles used `spotify*`
  *  prefixed keys even after Apple Music support landed. `parseStoredProfile`
@@ -170,7 +170,7 @@ export function useUserProfile() {
   const { user } = useAuth();
   // Native Stories has one feed. Derive the player profile from the listener's
   // device choice without loading or rewriting a legacy web taste profile.
-  const nativeStories = STAGING_STORIES && isNativeApp();
+  const nativeStories = SHARED_STORIES && isNativeApp();
   const service = useChosenService(nativeStories);
   // The legacy type requires the depth field.
   const deviceProfile = useMemo<UserProfile | null>(() => service

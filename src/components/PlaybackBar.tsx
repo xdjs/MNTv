@@ -14,6 +14,7 @@ interface DismissedMarker {
 
 interface Props {
   isPlaying: boolean;
+  external?: boolean;
   fadingIn: boolean;
   progress: number;
   currentTimeFormatted: string;
@@ -42,6 +43,7 @@ interface Props {
 
 export default function PlaybackBar({
   isPlaying,
+  external,
   fadingIn,
   progress,
   currentTimeFormatted,
@@ -124,7 +126,7 @@ export default function PlaybackBar({
         <div className="flex items-center gap-4">
           <span className="w-14 text-right text-sm text-foreground/70 tabular-nums">{currentTimeFormatted}</span>
           <div
-            className="relative flex-1 h-1.5 rounded-full bg-primary/20 cursor-pointer group touch-none"
+            className={`relative flex-1 h-1.5 rounded-full bg-primary/20 ${external ? "pointer-events-none" : "cursor-pointer group touch-none"}`}
             onClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               const pct = (e.clientX - rect.left) / rect.width;
@@ -192,6 +194,7 @@ export default function PlaybackBar({
 
             {/* Play/Pause - index 2 */}
             <button
+              aria-label={external ? "Play on this device" : isPlaying ? "Pause" : "Play"}
               onClick={onToggle}
               className={`flex h-14 w-14 items-center justify-center rounded-full bg-primary/20 text-primary backdrop-blur-sm transition-all hover:bg-primary/30 ${
                 isFocused(2) ? focusGlow + " scale-110" : ""

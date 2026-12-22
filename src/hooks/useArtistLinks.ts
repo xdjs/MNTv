@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { NO_ARTIST_LINKS, type ArtistLinkSections } from "@/lib/artistLinks/artistLinkSections";
 import { readArtistLinks, type ArtistSong } from "@/lib/artistLinks/readArtistLinks";
-import { STAGING_STORIES } from "@/lib/stories/reader";
+import { SHARED_STORIES } from "@/lib/stories/reader";
 import { useStoriesEnvironment } from "./useStoriesEnvironment";
 
 /**
@@ -18,7 +18,7 @@ export function useArtistLinks(artistName: string, artistId: string | undefined,
   const [loaded, setLoaded] = useState({ identity: "", sections: NO_ARTIST_LINKS });
 
   useEffect(() => {
-    if (!STAGING_STORIES || !artistName || !artistId) return;
+    if (!SHARED_STORIES || !artistName || !artistId) return;
     const controller = new AbortController();
     const list = own.map(([uri, title, artist]) => ({ uri, title, artist }));
     readArtistLinks(artistName, artistId, service === "apple", controller.signal, list).then(
