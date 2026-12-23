@@ -79,6 +79,10 @@ declare namespace MusicKit {
   type EventCallback<T = unknown> = (event: T) => void;
 
   interface MusicKitInstance {
+    readonly api?: {
+      music(path: string, params: Record<string, string | number>, options?: { fetchOptions: { signal: AbortSignal } }):
+        Promise<{ data?: { data?: import("../../supabase/functions/_shared/apple-utils").AppleResource[] } }>;
+    };
     readonly developerToken: string;
     readonly musicUserToken: string;
     readonly isAuthorized: boolean;

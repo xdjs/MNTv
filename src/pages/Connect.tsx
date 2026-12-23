@@ -4,14 +4,16 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { motion } from "framer-motion";
 import PageTransition from "@/components/PageTransition";
+import { switchToAppleGuest } from "@/lib/switchToAppleGuest";
 import MusicNerdLogo from "@/components/MusicNerdLogo";
-import { useUserProfile, getStoredProfile } from "@/hooks/useMusicNerdState";
+import { useUserProfile } from "@/hooks/useMusicNerdState";
 import type { UserProfile } from "@/mock/types";
 import spotifyLogo from "@/assets/spotify-logo.svg";
 import { signInWithSpotify, prewarmSpotifyTaste, SPOTIFY_OAUTH_PENDING_KEY } from "@/hooks/useSpotifyAuth";
 import { sanitizeRedirect } from "@/lib/routeUtils";
 import { initiateAppleMusicAuth, fetchAppleMusicTaste } from "@/hooks/useAppleMusicAuth";
-import { useAppleMusicToken } from "@/hooks/useAppleMusicToken";
+import type { AppleMusicTaste } from "@/hooks/useAppleMusicAuth";
+import AppleLibraryRetry from "@/components/AppleLibraryRetry";
 import { useSpotifyPostSigninSync } from "@/hooks/useSpotifyPostSigninSync";
 import SpotifySyncingOverlay from "@/components/SpotifySyncingOverlay";
 import { usePreGenGate, PREGEN_GATE_STORAGE_KEY, PREGEN_GATE_EVENT } from "@/contexts/PreGenGateContext";
@@ -78,21 +80,13 @@ export default function Connect() {
   // session falls through to ConnectInner where the user can
   // re-authenticate.
   const { session, loading: authLoading } = useAuth();
-  const hasProfile = !!profile || !!getStoredProfile();
-  // Captured once at mount via useRef so a later sessionStorage clear
-  // (finishOnboarding success path, or the 10s escape-hatch timer
-  // below) doesn't yank the blank fallback out from under a user
-  // whose auth is still resolving. Mirrors the pattern already used
-  // by ConnectInner's oauthPendingOnMount.
-  const oauthPendingFlag = useRef<boolean>(
-    (() => {
-      try {
-        return sessionStorage.getItem(SPOTIFY_OAUTH_PENDING_KEY) === "1";
-      } catch {
-        return false;
-      }
-    })(),
-  ).current;
+  const hasProfile = !!profile;
+  // The initial OAuth handoff ends once Auth supplies its session. A later
+  // switch to Apple Music must not re-arm the black loading screen.
+  const [oauthPendingFlag, setOauthPending] = useState(() => {
+    try { return sessionStorage.getItem(SPOTIFY_OAUTH_PENDING_KEY) === "1"; }
+    catch { return false; }
+  });
 
   // Returning user short-circuits via <Navigate> before ConnectInner
   // mounts, so the OAuth-pending reset lives here at the parent
@@ -123,7 +117,11 @@ export default function Connect() {
   const [oauthEscapeTriggered, setOauthEscapeTriggered] = useState(false);
   useEffect(() => {
     if (!oauthPendingFlag) return;
-    if (!authLoading && session) return; // auth resolved; fallback will dismiss naturally
+    if (!authLoading && session) {
+      setOauthPending(false);
+      try { sessionStorage.removeItem(SPOTIFY_OAUTH_PENDING_KEY); } catch { /* unavailable */ }
+      return;
+    }
     const t = setTimeout(() => {
       try { sessionStorage.removeItem(SPOTIFY_OAUTH_PENDING_KEY); } catch { /* noop */ }
       setOauthEscapeTriggered(true);
@@ -166,23 +164,8 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
   const navigate = useNavigate();
   const { saveProfile } = useUserProfile();
   const { allowPreGen } = usePreGenGate();
-  // Synchronous check: are we landing here from a fresh Spotify OAuth?
-  // Two signals, OR'd:
-  //   1. `signInWithSpotify` set sessionStorage["musicnerd_spotify_oauth_pending"]
-  //      right before the redirect. Survives the OAuth round-trip
-  //      (sessionStorage persists across the same-origin redirect-back).
-  //      Read synchronously here so the overlay is up on the very first
-  //      frame, before AuthContext finishes resolving the session.
-  //   2. `user.app_metadata.provider === "spotify"` — once auth
-  //      resolves (no longer used; see isFreshSpotifyOAuth below).
-  // The flag is cleared in `finishOnboarding` (success path) and
-  // `useSignOut` (sign-out path). `useSpotifyPostSigninSync.onSynced`
-  // also clears it as belt-and-suspenders so a user who closes the tab
-  // mid-onboarding doesn't carry the flag into the next sign-in.
   const { user: authUser } = useAuth();
-  // Captured once at mount via useRef. useMemo with [] would let React
-  // discard and recompute, which could re-read sessionStorage after
-  // finishOnboarding has cleared the flag.
+  // Keep the initial Spotify handoff visible while the callback is settling.
   const oauthPendingOnMount = useRef<boolean>(
     (() => {
       try {
@@ -192,14 +175,6 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
       }
     })(),
   ).current;
-  // Previously OR'd with `authUser.app_metadata?.provider === "spotify"`
-  // to keep the overlay up during mid-onboarding sync. That made the
-  // overlay STICKY for any user with a Spotify session — including
-  // users with a stale session who want to retry sign-in. Result: the
-  // overlay covered the Spotify connect button and clicks did
-  // nothing. The sessionStorage flag alone is the right signal —
-  // it's set right before the OAuth redirect and cleared when the
-  // user finishes onboarding or hits the escape hatch.
   const isFreshSpotifyOAuth = oauthPendingOnMount;
 
   // The pre-gen gate reset on fresh OAuth lives at the parent Connect
@@ -219,22 +194,22 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
   const [pendingTrackImages, setPendingTrackImages] = useState<{ title: string; artist: string; collaborators?: string[]; imageUrl: string; uri?: string }[]>([]);
   const [pendingLikedTracks, setPendingLikedTracks] = useState<{ title: string; artist: string; collaborators?: string[]; imageUrl: string; uri?: string; addedAt?: string | null }[]>([]);
   const [pendingDisplayName, setPendingDisplayName] = useState<string | null>(null);
-  // hasMusicToken is live from localStorage so it survives the Spotify OAuth
-  // redirect (React state is wiped on remount, but the token persists).
-  const { hasMusicToken } = useAppleMusicToken();
+  // A token left in storage is not a service choice in this attempt.
   const [appleMusicConnecting, setAppleMusicConnecting] = useState(false);
-  const [appleMusicConnected, setAppleMusicConnected] = useState(() => hasMusicToken);
+  const [appleMusicConnected, setAppleMusicConnected] = useState(false);
   const [appleMusicError, setAppleMusicError] = useState<string | null>(null);
-  // Non-blocking notice when the Apple taste fetch returns null. Shown
-  // above the Continue button so the user understands why Browse will look
-  // sparse on first load. Apple's heavy-rotation + recent/played combo is
-  // softer than Spotify's explicit top-artists endpoint and more likely
-  // to fail on new accounts with little listening history.
-  const [appleTasteWarning, setAppleTasteWarning] = useState<string | null>(null);
-  // Keep local state in sync when the hook detects a stored token.
-  useEffect(() => {
-    if (hasMusicToken) setAppleMusicConnected(true);
-  }, [hasMusicToken]);
+  const [appleTasteWarning, setAppleTasteWarning] = useState(false);
+  const acceptAppleTaste = (taste: AppleMusicTaste) => {
+    setPendingTopArtists(taste.topArtists);
+    setPendingTopTracks(taste.topTracks);
+    setPendingArtistImages(taste.artistImages);
+    setPendingArtistIds(taste.artistIds);
+    setPendingTrackImages(taste.trackImages);
+    setPendingLikedTracks([]);
+    setPendingDisplayName(null);
+    setAppleTasteWarning(false);
+    setTasteSynced(true);
+  };
   const [lastFmUsername, setLastFmUsername] = useState("");
   const [lastFmSaved, setLastFmSaved] = useState(false);
   const [showLastFm, setShowLastFm] = useState(false);
@@ -299,7 +274,7 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
         ),
       ]);
     } catch (e) {
-      console.error("Spotify auth error:", e);
+      if (import.meta.env.DEV) console.warn("Spotify sign-in failed");
       const msg = e instanceof Error ? e.message : "Couldn't connect to Spotify";
       setSpotifyError(`${msg}. Try again?`);
       // Clear the pending sessionStorage flag so a subsequent retry
@@ -328,6 +303,11 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
       const musicUserToken = await initiateAppleMusicAuth(attempt.signal);
       if (attempt.signal.aborted) return;
       if (musicUserToken) {
+        // Switching services after a failed Spotify sync must not save
+        // Apple taste to that Spotify account. Wait for Apple consent first.
+        if (authUser?.app_metadata?.provider === "spotify") {
+          await switchToAppleGuest(authUser.id);
+        }
         setAppleMusicConnected(true);
 
         // Fetch the user's Apple Music taste profile. Both services
@@ -339,19 +319,9 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
         const taste = await fetchAppleMusicTaste(musicUserToken);
         if (attempt.signal.aborted) return;
         if (taste) {
-          setPendingTopArtists(taste.topArtists);
-          setPendingTopTracks(taste.topTracks);
-          if (taste.displayName) setPendingDisplayName(taste.displayName);
-          setPendingArtistImages(taste.artistImages);
-          setPendingArtistIds(taste.artistIds);
-          if (taste.trackImages.length) setPendingTrackImages(taste.trackImages);
-          // Finish onboarding once the taste fetch resolves — matches
-          // the Spotify post-OAuth handler (`onSynced` above).
-          setTasteSynced(true);
+          acceptAppleTaste(taste);
         } else {
-          setAppleTasteWarning(
-            "We couldn't pull your Apple Music library yet — Browse will start with demo tracks. Play a few and personalized rows will fill in."
-          );
+          setAppleTasteWarning(true);
         }
       } else {
         // Null return = popup cancelled, SDK load failure, or dev token fetch failed.
@@ -438,11 +408,13 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
           inline below the connect button instead. Previous behavior
           left the user stuck on an overlay whose "Try again"
           button just re-ran the broken sync. */}
-      <SpotifySyncingOverlay
-        visible={spotifySyncing || isFreshSpotifyOAuth}
-        error={null}
-        onRetry={retrySync}
-      />
+      {!spotifySyncError && !oauthFailed && (
+        <SpotifySyncingOverlay
+          visible={spotifySyncing || (isFreshSpotifyOAuth && authUser?.app_metadata?.provider === "spotify")}
+          error={null}
+          onRetry={retrySync}
+        />
+      )}
       <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden noise-overlay px-6">
         <div className="absolute inset-0 bg-gradient-to-b from-background via-background to-secondary/20" />
 
@@ -466,12 +438,12 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
                   )}
                   <div className="text-center">
                     <h1 className="text-2xl md:text-3xl font-black text-foreground tracking-tight">Connect your music</h1>
-                    <p className="mt-2 text-muted-foreground">Link Spotify for personalized insights.</p>
+                    <p className="mt-2 text-muted-foreground">Choose Spotify or Apple Music.</p>
                   </div>
                   <div className="flex flex-col gap-3 w-full">
 
                     {/* Spotify — connect or show connected */}
-                    {!pendingTopArtists ? (
+                    {!spotifyConnected ? (
                       <>
                         <button onClick={handleConnectSpotify} disabled={spotifyConnecting || spotifySyncing || appleMusicConnecting} className="flex items-center gap-4 w-full rounded-2xl border bg-foreground/5 px-5 py-4 text-left font-semibold text-foreground transition-all duration-200 disabled:opacity-70 disabled:cursor-not-allowed border-green-500/40 hover:border-green-500 hover:shadow-[0_0_20px_rgba(34,197,94,0.3)]">
                           <img src={spotifyLogo} alt="Spotify" className="w-8 h-8 object-contain" />
@@ -490,7 +462,7 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
                         <img src={spotifyLogo} alt="Spotify" className="w-8 h-8 object-contain" />
                         <div className="flex-1 min-w-0">
                           <p>Spotify</p>
-                          <p className="text-xs font-normal text-green-400 truncate">Connected · {pendingTopArtists.slice(0, 3).join(", ")}{pendingTopArtists.length > 3 ? "..." : ""}</p>
+                          <p className="text-xs font-normal text-green-400 truncate">Connected · {pendingTopArtists?.slice(0, 3).join(", ")}{(pendingTopArtists?.length ?? 0) > 3 ? "..." : ""}</p>
                         </div>
                         <span className="text-xs font-semibold text-green-400">✓</span>
                       </div>
@@ -550,22 +522,20 @@ function ConnectInner({ redirectUrl, oauthFailed = false }: { redirectUrl: strin
                         <span className="text-2xl">🎵</span>
                         <div className="flex-1 min-w-0">
                           <p>Apple Music</p>
-                          <p className="text-xs font-normal text-pink-400 truncate">Connected</p>
+                          <p className="text-xs font-normal text-pink-400 truncate">{appleMusicConnecting ? "Reading your library…" : "Connected"}</p>
                         </div>
                         <span className="text-xs font-semibold text-pink-400">✓</span>
                       </div>
                     )}
 
                     {appleTasteWarning && (
-                      <div className="w-full rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-4 py-3 text-sm text-yellow-200/90">
-                        {appleTasteWarning}
-                      </div>
+                      <AppleLibraryRetry onLoaded={acceptAppleTaste} onBusy={setAppleMusicConnecting} />
                     )}
 
-                    {/* Continue (shown after any service connected) */}
-                    {(spotifyConnected || appleMusicConnected) && (
+                    {appleMusicConnected && appleTasteWarning && (
                       <button
                         onClick={finishOnboarding}
+                        disabled={appleMusicConnecting || spotifyConnecting || spotifySyncing}
                         className="w-full rounded-2xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground hover:opacity-90 transition-opacity"
                       >
                         Continue

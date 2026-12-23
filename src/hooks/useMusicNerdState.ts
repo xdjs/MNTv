@@ -58,7 +58,23 @@ interface LegacyProfileShape {
   spotifyTrackImages?: UserProfile["trackImages"];
 }
 
-function parseStoredProfile(raw: string | null): UserProfile | null {
+type StoredProfile = UserProfile & { ownerId?: string };
+
+function matchesAccount(
+  value: StoredProfile | null, userId: string | undefined, service?: UserProfile["streamingService"],
+): value is StoredProfile {
+  if (!value || (value.ownerId && value.ownerId !== userId)) return false;
+  if (!service) return true;
+  // Profiles saved before account binding need a matching database read
+  // or a fresh sync. A service label alone cannot prove ownership.
+  if (value.ownerId !== userId || value.streamingService !== service) return false;
+  const wrongPrefix = service === "Spotify" ? "apple:" : "spotify:";
+  return value.trackImages == null || (Array.isArray(value.trackImages)
+    && value.trackImages.every(track => track && (track.uri == null
+      || (typeof track.uri === "string" && !track.uri.startsWith(wrongPrefix)))));
+}
+
+function parseStoredProfile(raw: string | null): StoredProfile | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as UserProfile & LegacyProfileShape;
@@ -85,11 +101,28 @@ function parseStoredProfile(raw: string | null): UserProfile | null {
   }
 }
 
-async function loadProfileFromDB(userId: string): Promise<UserProfile | null> {
+// The router, player and feeds ask for the same account on mount. Share
+// only an outstanding read. Nothing survives completion or crosses users.
+const reading = new Map<string, Promise<UserProfile | null>>();
+function loadProfileFromDB(userId: string): Promise<UserProfile | null> {
+  const pending = reading.get(userId);
+  if (pending) return pending;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  const task = readProfile(userId, controller.signal).finally(() => {
+    clearTimeout(timer);
+    reading.delete(userId);
+  });
+  reading.set(userId, task);
+  return task;
+}
+
+async function readProfile(userId: string, signal: AbortSignal): Promise<UserProfile | null> {
   const { data } = await supabase
     .from("profiles")
     .select("*")
     .eq("user_id", userId)
+    .abortSignal(signal)
     .maybeSingle();
 
   if (!data) return null;
@@ -158,7 +191,8 @@ async function saveProfileToDB(p: UserProfile, userId: string): Promise<void> {
       tier: STORY_DEPTH,
       streaming_service: p.streamingService,
       last_fm_username: p.lastFmUsername || null,
-      music_taste: serviceKey && tasteData ? { [serviceKey]: tasteData } : null,
+      // Continuing after a failed library read must not erase saved taste.
+      ...(serviceKey && tasteData ? { music_taste: { [serviceKey]: tasteData } } : {}),
     },
     { onConflict: "user_id" }
   );
@@ -167,7 +201,7 @@ async function saveProfileToDB(p: UserProfile, userId: string): Promise<void> {
 // ── Profile hook ──────────────────────────────────────────────────────────────
 
 export function useUserProfile() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   // Native Stories has one feed. Derive the player profile from the listener's
   // device choice without loading or rewriting a legacy web taste profile.
   const nativeStories = SHARED_STORIES && isNativeApp();
@@ -177,92 +211,62 @@ export function useUserProfile() {
     ? { streamingService: service, calculatedTier: STORY_DEPTH }
     : null, [service]);
 
-  const [profile, setProfileState] = useState<UserProfile | null>(() =>
-    parseStoredProfile(localStorage.getItem(PROFILE_KEY))
-  );
-  // True while we're still figuring out whether this device has a profile.
-  // Synchronously false if localStorage already has one (common case —
-  // returning user on a known device); true only for the cross-device
-  // case where the DB might supply a profile the device doesn't have
-  // cached yet. Route gates consume this to avoid flash-redirecting
-  // users whose DB profile is still hydrating.
-  const [loading, setLoading] = useState<boolean>(() => {
-    return parseStoredProfile(localStorage.getItem(PROFILE_KEY)) === null;
-  });
+  // A cached web profile belongs to one account and one player. The callback
+  // can arrive at / without the tab that started OAuth, so neither the pending
+  // flag nor a leftover Apple token can identify the active account.
+  const userId = user?.id;
+  const expectedService = isNativeApp() ? undefined
+    : user?.app_metadata?.provider === "spotify" ? "Spotify"
+    : user?.is_anonymous ? "Apple Music" : undefined;
+  const [stored, setStored] = useState(() => getStoredProfile());
+  const [checkedUser, setCheckedUser] = useState<string>();
+  const profile = !authLoading && matchesAccount(stored, userId, expectedService) ? stored : null;
+  const loading = !!userId && !profile && checkedUser !== userId;
 
-  // Sync across hook instances: every call to useUserProfile has its own
-  // independent useState slot, so when Connect.tsx saves a profile, other
-  // instances (like PlayerProvider) never see it. Listen for the custom
-  // event fired by saveProfile/clearProfile and re-read from localStorage.
-  // Also listens to the native `storage` event for cross-tab sync.
   useEffect(() => {
-    const sync = () => setProfileState(parseStoredProfile(localStorage.getItem(PROFILE_KEY)));
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === PROFILE_KEY) sync();
+    const sync = () => setStored(getStoredProfile());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === PROFILE_KEY || event.key === null) sync();
     };
     window.addEventListener(PROFILE_UPDATED_EVENT, sync);
     window.addEventListener("storage", onStorage);
+    // A sibling may have finished onboarding between render and subscription.
+    sync();
     return () => {
       window.removeEventListener(PROFILE_UPDATED_EVENT, sync);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
 
-  // Re-load from DB whenever the signed-in user changes.
-  // Local (localStorage) data is treated as fresher than DB — it may contain a profile
-  // that was just saved but whose async DB write hasn't landed yet.
   useEffect(() => {
-    // No signed-in user → nothing to hydrate. If we still had `loading`
-    // pending from init, resolve it now so route gates don't hang.
-    if (nativeStories || !user?.id) {
-      setLoading(false);
+    if (nativeStories || !userId) {
+      setCheckedUser(undefined);
       return;
     }
     let cancelled = false;
-    loadProfileFromDB(user.id).then((dbProfile) => {
-      if (cancelled) return;
-      // Done loading regardless of whether the DB had a profile or not.
-      // Downstream readers see either a merged profile (via the event
-      // below) or stay on the localStorage fallback.
-      setLoading(false);
-      if (!dbProfile) return;
-      const local = parseStoredProfile(localStorage.getItem(PROFILE_KEY));
-
-      // If local already has taste data, it's fresher — don't overwrite it with stale DB.
-      // Preserve local's streamingService if set (handles Apple Music users who previously
-      // had Spotify data in the same profile row).
-      if (local?.topArtists?.length && local.artistImages
-          && Object.keys(local.artistImages).length > 0) {
-        // Only pull non-taste fields from DB (lastFm) if local is missing them
-        const merged: UserProfile = {
-          ...local,
-          lastFmUsername: local.lastFmUsername || dbProfile.lastFmUsername,
-          streamingService: resolveStreamingService(
-            local.streamingService,
-            local.topArtists?.length ?? 0
-          ),
-        };
-        localStorage.setItem(PROFILE_KEY, JSON.stringify(merged));
-        notifyProfileUpdated();
-        return;
-      }
-
-      // No local taste data — use DB profile (e.g. new device sign-in).
-      const merged: UserProfile = {
-        ...dbProfile,
-        streamingService: resolveStreamingService(
-          dbProfile.streamingService,
-          dbProfile.topArtists?.length ?? 0
-        ),
-        artistImages: dbProfile.artistImages ?? local?.artistImages,
-        artistIds: dbProfile.artistIds ?? local?.artistIds,
-        trackImages: dbProfile.trackImages ?? local?.trackImages,
-      };
-      localStorage.setItem(PROFILE_KEY, JSON.stringify(merged));
+    const before = localStorage.getItem(PROFILE_KEY);
+    loadProfileFromDB(userId).then((remote) => {
+      if (cancelled || !remote || localStorage.getItem(PROFILE_KEY) !== before) return;
+      const fresh = { ...remote, ownerId: userId,
+        streamingService: resolveStreamingService(remote.streamingService, remote.topArtists?.length ?? 0) };
+      if (!matchesAccount(fresh, userId, expectedService)) return;
+      const local = parseStoredProfile(before);
+      // Never combine two services' IDs, art or listening history. A current
+      // snapshot can lack artwork, particularly on an Apple library import.
+      const keepLocal = matchesAccount(local, userId, expectedService)
+        && local.streamingService === fresh.streamingService
+        && (local.tasteRefreshedAt || local.topArtists?.length || local.topTracks?.length);
+      const next = keepLocal ? { ...local, lastFmUsername: local.lastFmUsername || fresh.lastFmUsername } : fresh;
+      if (JSON.stringify(next) === before) return;
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(next));
       notifyProfileUpdated();
+    }).catch(() => {
+      // A failed read can fall through to Connect, never to a different account.
+    }).finally(() => {
+      if (!cancelled) setCheckedUser(userId);
     });
     return () => { cancelled = true; };
-  }, [nativeStories, user?.id]);
+  }, [nativeStories, userId, expectedService]);
 
   // Mutating callbacks write to localStorage then dispatch the profile-updated
   // event. The event fires synchronously and the listener above re-reads
@@ -278,10 +282,12 @@ export function useUserProfile() {
     // timestamp). `applyTastePatch` is now the only path that
     // stamps tasteRefreshedAt — it's called only when fresh Spotify
     // data has just landed (post-signin sync, background refresh).
-    localStorage.setItem(PROFILE_KEY, JSON.stringify(p));
+    const next = { ...p, ownerId: user?.id };
+    if (!matchesAccount(next, user?.id, expectedService)) return;
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(next));
     notifyProfileUpdated();
     if (user?.id) await saveProfileToDB(p, user.id);
-  }, [nativeStories, user?.id]);
+  }, [nativeStories, user?.id, expectedService]);
 
   const clearProfile = useCallback(() => {
     clearStoredProfile();
@@ -291,7 +297,7 @@ export function useUserProfile() {
   return { profile, loading, saveProfile, clearProfile };
 }
 
-export function getStoredProfile(): UserProfile | null {
+export function getStoredProfile(): StoredProfile | null {
   return parseStoredProfile(localStorage.getItem(PROFILE_KEY));
 }
 
@@ -320,7 +326,7 @@ export async function applyTastePatch(
   userId: string | null
 ): Promise<boolean> {
   const current = parseStoredProfile(localStorage.getItem(PROFILE_KEY));
-  if (!current) return false;
+  if (!userId || !matchesAccount(current, userId, "Spotify")) return false;
   const merged: UserProfile = {
     ...current,
     topArtists: patch.topArtists ?? current.topArtists,

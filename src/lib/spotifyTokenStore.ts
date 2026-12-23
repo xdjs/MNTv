@@ -30,6 +30,7 @@ export const TOKEN_CHANGED_EVENT = "spotify-token-changed";
 export const RECONNECT_REQUIRED_EVENT = "spotify-reconnect-required";
 
 export interface StoredSpotifyToken {
+  ownerId?: string;
   accessToken: string;
   refreshToken: string;
   expiresAt: number;
@@ -99,6 +100,11 @@ export function bridgeSpotifyProviderTokens(session: Session | null): void {
   // credentials and the play button did nothing at all. Pete hit exactly
   // this on staging: valid session, correct track, dead transport, no
   // error anywhere in the console.
+  const stored = readStoredSpotifyToken();
+  if (stored?.ownerId && stored.ownerId !== session.user.id) {
+    localStorage.removeItem(SPOTIFY_STORAGE_KEY);
+    window.dispatchEvent(new Event(TOKEN_CHANGED_EVENT));
+  }
   if (!session.provider_token || !session.provider_refresh_token) {
     if (typeof window !== "undefined" && !readStoredSpotifyToken()) {
       window.dispatchEvent(new Event(RECONNECT_REQUIRED_EVENT));
@@ -117,17 +123,10 @@ export function bridgeSpotifyProviderTokens(session: Session | null): void {
 
   if (typeof window === "undefined") return;
 
-  const existingRaw = localStorage.getItem(SPOTIFY_STORAGE_KEY);
-  if (existingRaw) {
-    try {
-      const existing = JSON.parse(existingRaw) as StoredSpotifyToken;
-      if (existing.expiresAt > expiresAt) return;
-    } catch {
-      // fall through — bad JSON, overwrite
-    }
-  }
+  if (stored && stored.ownerId === session.user.id && stored.expiresAt > expiresAt) return;
 
   const token: StoredSpotifyToken = {
+    ownerId: session.user.id,
     accessToken: session.provider_token,
     refreshToken: session.provider_refresh_token,
     expiresAt,

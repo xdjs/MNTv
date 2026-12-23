@@ -39,11 +39,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     //    fails to fire — e.g. Supabase auth endpoint timing out
     //    during PKCE exchange, which leaves the app stuck on a
     //    LazyFallback forever.)
+    // A late initial read must not revive a session that just signed out
+    // or replace the account that returned from OAuth.
+    let pending = true;
     supabase.auth.getSession().then(({ data }) => {
+      if (!pending) return;
       setSession(data.session);
       bridgeSpotifyProviderTokens(data.session);
       setLoading(false);
-    });
+    }).catch(() => { if (pending) setLoading(false); });
 
     // 2. Keep state in sync for token refreshes, sign-in, sign-out.
     //    The OAuth-callback race that the prior revision tried to fix
@@ -55,13 +59,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     //    bug-free initial load.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, newSession) => {
+        pending = false;
         setSession(newSession);
         bridgeSpotifyProviderTokens(newSession);
         setLoading(false);
       },
     );
 
-    return () => subscription.unsubscribe();
+    return () => { pending = false; subscription.unsubscribe(); };
   }, []);
 
   const value: AuthContextValue = {

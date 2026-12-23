@@ -124,6 +124,13 @@ export function useSpotifyToken() {
     // migration); those use client_id only, so the browser call works.
     const refreshed = await refreshViaEdgeFunction(token.refreshToken)
       ?? await refreshSpotifyToken(token.refreshToken);
+    // This refresh may finish after sign-out, another tab signing in, or
+    // a concurrent refresh. Do not erase or restore superseded credentials.
+    const current = readToken();
+    if (!current || current.ownerId !== token.ownerId) return null;
+    if (current.accessToken !== token.accessToken || current.refreshToken !== token.refreshToken) {
+      return current.accessToken;
+    }
     if (!refreshed) {
       // Clear the dead token so consumers stop retrying, and fire the
       // reconnect event so SpotifyReconnectBanner can surface it. Without
@@ -137,6 +144,7 @@ export function useSpotifyToken() {
     }
 
     const updated: StoredToken = {
+      ownerId: token.ownerId,
       accessToken: refreshed.accessToken,
       refreshToken: refreshed.refreshToken,
       expiresAt: Date.now() + refreshed.expiresIn * 1000,
