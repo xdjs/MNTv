@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import MusicNerdLogo from "@/components/MusicNerdLogo";
-import { useUserProfile, getStoredProfile } from "@/hooks/useMusicNerdState";
+import { useUserProfile } from "@/hooks/useMusicNerdState";
 import { useFirstRunReadiness, MAX_WAIT_MS } from "@/hooks/useFirstRunReadiness";
 import { sanitizeRedirect } from "@/lib/routeUtils";
 import { usePreGenGate } from "@/contexts/PreGenGateContext";
@@ -22,8 +22,8 @@ import { usePreGenGate } from "@/contexts/PreGenGateContext";
  * Guards:
  *   - Landing here without a profile (direct-URL hit, refresh-during-
  *     onboarding) immediately bounces to `/`.
- *   - If `ready` flips true (artist-updates ready or 45s ceiling hit),
- *     auto-navigate to /browse.
+ *   - Skip artist warm-up when there are no artists. With playable songs
+ *     wait at most 3s. Otherwise wait for the first update or the ceiling.
  *   - A "Jump in" link appears after 3s for users who don't want to
  *     wait the full warmup.
  */
@@ -63,7 +63,7 @@ export default function PreparingExperience() {
   // Hard guard: somebody hit /preparing with no profile (bookmark,
   // refresh mid-onboarding, etc). Bounce them back to the entry.
   useEffect(() => {
-    if (!profile && !getStoredProfile()) {
+    if (!profile) {
       navigate("/", { replace: true });
     }
   }, [profile, navigate]);
@@ -81,8 +81,13 @@ export default function PreparingExperience() {
   // technically never enter "loading", which useFirstRunReadiness reads
   // as "done"). Without it a fresh login would skip the warm-up.
   useEffect(() => {
-    if (ready && preGenAllowed) navigate(nextUrl, { replace: true });
-  }, [ready, preGenAllowed, navigate, nextUrl]);
+    // No artist requests will ever complete for an empty account.
+    // Once songs are playable, let slow artist news finish on Browse.
+    const canPlay = profile?.trackImages?.some(track => track.uri);
+    if (profile && preGenAllowed && (ready || !profile.topArtists?.length || (skipAvailable && canPlay))) {
+      navigate(nextUrl, { replace: true });
+    }
+  }, [profile, ready, preGenAllowed, skipAvailable, navigate, nextUrl]);
 
   // Status-message timer — same pattern as SpotifySyncingOverlay so the
   // copy advances even when the underlying generation is silent

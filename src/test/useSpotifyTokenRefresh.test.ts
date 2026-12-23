@@ -82,6 +82,20 @@ describe("useSpotifyToken.getValidToken — refresh fallback chain", () => {
     expect(refreshLegacyMock).not.toHaveBeenCalled();
   });
 
+  it.each(["sign-out", "other account"])("ignores a refresh that finishes after %s", async reason => {
+    seedExpiredToken();
+    let resolve!: (value: unknown) => void;
+    invokeMock.mockReturnValue(new Promise(done => { resolve = done; }));
+    const { result } = renderHook(() => useSpotifyToken());
+    const pending = result.current.getValidToken();
+    if (reason === "sign-out") localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY, JSON.stringify({ accessToken: "active", ownerId: "someone-else" }));
+    const before = localStorage.getItem(STORAGE_KEY);
+    resolve({ data: { accessToken: "late", refreshToken: "old", expiresIn: 3600 }, error: null });
+    expect(await pending).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(before);
+  });
+
   it("falls back to the legacy client-side path when the edge function errors", async () => {
     seedExpiredToken();
     invokeMock.mockResolvedValue({

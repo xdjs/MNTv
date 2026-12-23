@@ -8,6 +8,7 @@ import MusicNerdLogo from "@/components/MusicNerdLogo";
 import TileRow from "@/components/TileRow";
 import SearchOverlay from "@/components/SearchOverlay";
 import PageTransition from "@/components/PageTransition";
+import AppleLibraryRetry from "@/components/AppleLibraryRetry";
 import ArtistUpdatesSection from "@/components/ArtistUpdatesSection";
 import { useUserProfile, greeting } from "@/hooks/useMusicNerdState";
 import { usePersonalizedCatalog } from "@/hooks/usePersonalizedCatalog";
@@ -19,7 +20,7 @@ import { usePreGenGate } from "@/contexts/PreGenGateContext";
 export default function Browse() {
   const [searchOpen, setSearchOpen] = useState(false);
   const navigate = useNavigate();
-  const { profile } = useUserProfile();
+  const { profile, saveProfile } = useUserProfile();
   const { preGenAllowed } = usePreGenGate();
   // Direct-navigating to /browse (refresh, bookmark, new tab) skips
   // PreparingExperience and lands here with the pre-gen gate closed.
@@ -277,6 +278,7 @@ export default function Browse() {
           </div>
           <div className="flex items-center gap-3">
             <button
+              aria-label="Search"
               onClick={() => setSearchOpen(true)}
               className={`flex h-10 items-center gap-2 rounded-full bg-foreground/5 px-5 text-sm text-muted-foreground transition-all hover:bg-foreground/10 hover:text-foreground ${
                 kbNavActive && rowIndex === -1 && colIndex === 1 ? focusGlow + " scale-105" : ""
@@ -321,6 +323,15 @@ export default function Browse() {
               : "What do you want to listen to?"}
           </p>
         </div>
+
+        {profile?.streamingService === "Apple Music" && !profile.topTracks?.length && (
+          <div className="mx-4 mb-6 max-w-md md:mx-10 md:mb-8">
+            <AppleLibraryRetry inBrowse onLoaded={({ topArtists, topTracks, artistIds, artistImages, trackImages }) => {
+              void saveProfile({ ...profile, topArtists, topTracks, artistIds, artistImages, trackImages,
+                tasteRefreshedAt: new Date().toISOString() });
+            }} />
+          </div>
+        )}
 
         {/* "Your artists, lately" — nested per-artist rows of updates.
             Replaces the old Jump-Back-In + Top-Artists rows; moves Browse

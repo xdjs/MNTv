@@ -55,7 +55,7 @@ vi.mock("@/contexts/PlayerContext", () => {
   const player = { setNuggetCache: vi.fn(), getNuggetCache: vi.fn() };
   return { usePlayer: () => player };
 });
-vi.mock("@/hooks/useAppleMusicToken", () => ({ useAppleMusicToken: () => ({ hasMusicToken: false }) }));
+vi.mock("@/hooks/useAppleMusicToken", () => ({ useAppleMusicToken: () => ({ hasMusicToken: false, getMusicUserToken: () => "music-user-token" }) }));
 vi.mock("@/lib/ensureSupabaseSession", () => ({ ensureSupabaseSession: vi.fn().mockResolvedValue(undefined) }));
 
 import Connect from "@/pages/Connect";
@@ -137,6 +137,31 @@ describe("onboarding without a tier step", () => {
     expect(getStoredProfile()).toMatchObject({ streamingService: "Apple Music", calculatedTier: STORY_DEPTH });
   });
 
+  it("Apple Music: retry reads the library without authorizing a second time", async () => {
+    appleAuth.initiate.mockResolvedValue("music-user-token");
+    appleAuth.taste.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      topArtists: ["10cc"], topTracks: ["Donna — 10cc"], artistImages: {}, artistIds: {}, trackImages: [],
+    });
+    renderConnect();
+    fireEvent.click(screen.getByRole("button", { name: /apple music/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await screen.findByTestId("preparing");
+    expect(appleAuth.initiate).toHaveBeenCalledOnce();
+    expect(appleAuth.taste).toHaveBeenCalledTimes(2);
+    expect(getStoredProfile()).toMatchObject({ streamingService: "Apple Music", topTracks: ["Donna — 10cc"] });
+  });
+
+  it("Apple Music: never offers Continue while a library read is unfinished", async () => {
+    appleAuth.initiate.mockResolvedValue("music-user-token");
+    appleAuth.taste.mockReturnValue(new Promise(() => {}));
+    renderConnect();
+    fireEvent.click(screen.getByRole("button", { name: /apple music/i }));
+    await screen.findByText(/Reading your library/);
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Spotify/ })).toBeDisabled();
+    expect(getStoredProfile()).toBeNull();
+  });
+
   it("Apple Music with no library yet: explains, then Continue finishes onboarding", async () => {
     appleAuth.initiate.mockResolvedValue("music-user-token");
     appleAuth.taste.mockResolvedValue(null);
@@ -172,6 +197,13 @@ describe("a profile stored with the old nerd tier", () => {
       </MemoryRouter>,
     );
   }
+
+  it("skips the artist splash when no updates can arrive", async () => {
+    localStorage.setItem("musicnerd_profile", JSON.stringify({ streamingService: "Apple Music" }));
+    renderApp("/preparing");
+    await screen.findByTestId("browse");
+    expect(invokeMock.mock.calls.map(([fn]) => fn)).not.toContain("artist-updates");
+  });
 
   it("reads back as the fixed depth", () => {
     localStorage.setItem("musicnerd_profile", JSON.stringify(storedNerdProfile));

@@ -51,27 +51,28 @@ interface BackgroundTasteRefreshState {
 export function useBackgroundTasteRefresh(): BackgroundTasteRefreshState {
   const { user } = useAuth();
   const { profile } = useUserProfile();
+  const userId = user?.id;
+  const provider = user?.app_metadata?.provider;
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(
     profile?.tasteRefreshedAt ?? null
   );
   // Per-user guard — switching accounts re-runs the check. Without this
   // the effect would re-fire every render once `refreshing` flips back
-  // to false, since neither user.id nor profile fields change.
+  // to false, since neither userId nor profile fields change.
   const refreshedForUserRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!user) return;
-    if (user.app_metadata?.provider !== "spotify") return;
-    if (!profile) return; // No profile yet → fresh sign-in path handles it
-    if (refreshedForUserRef.current === user.id) return;
+    if (!userId || provider !== "spotify") return;
+    if (profile?.streamingService !== "Spotify") return;
+    if (refreshedForUserRef.current === userId) return;
 
     const lastRefreshIso = profile.tasteRefreshedAt;
     const lastRefreshMs = lastRefreshIso ? Date.parse(lastRefreshIso) : 0;
     const ageMs = Date.now() - lastRefreshMs;
     if (lastRefreshIso && ageMs < TASTE_TTL_MS) {
       if (import.meta.env.DEV) console.info(`[bg-taste-refresh] skip — fresh (${Math.round(ageMs / 1000 / 60)}m old)`);
-      refreshedForUserRef.current = user.id;
+      refreshedForUserRef.current = userId;
       return;
     }
 
@@ -91,7 +92,7 @@ export function useBackgroundTasteRefresh(): BackgroundTasteRefreshState {
     (async () => {
       try {
         const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
-        if (sessionErr || !sessionData.session?.provider_token) {
+        if (cancelled || sessionErr || sessionData.session?.user.id !== userId || !sessionData.session.provider_token) {
           // Common right after a JWT-only refresh (provider_token gone
           // until next OAuth) — DEV-only so it doesn't pollute every
           // signed-in user's console on routine reloads.
@@ -116,7 +117,7 @@ export function useBackgroundTasteRefresh(): BackgroundTasteRefreshState {
             likedTracks: taste.likedTracks,
             spotifyDisplayName: taste.displayName ?? undefined,
           },
-          user.id
+          userId
         );
         if (cancelled) return;
         if (merged) {
@@ -125,7 +126,7 @@ export function useBackgroundTasteRefresh(): BackgroundTasteRefreshState {
           // SUCCESS path: stamp the per-user guard so we don't re-fire
           // on every render this session. Failure paths leave it
           // null, allowing a follow-up attempt.
-          refreshedForUserRef.current = user.id;
+          refreshedForUserRef.current = userId;
           if (import.meta.env.DEV) console.info("[bg-taste-refresh] success");
         }
       } catch (err) {
@@ -138,13 +139,9 @@ export function useBackgroundTasteRefresh(): BackgroundTasteRefreshState {
       }
     })();
 
-    return () => { cancelled = true; };
-    // Deliberately exclude `profile` object identity from deps — only the
-    // user identity matters. Once we've checked for a given user, we
-    // don't re-check on every profile update (which the refresh itself
-    // would trigger, causing an infinite loop).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, user?.app_metadata?.provider]);
+    return () => { cancelled = true; setRefreshing(false); };
+    // Include hydration and account changes, without depending on the entire profile.
+  }, [userId, provider, profile?.streamingService, profile?.tasteRefreshedAt]);
 
   return { refreshing, lastRefreshedAt };
 }
