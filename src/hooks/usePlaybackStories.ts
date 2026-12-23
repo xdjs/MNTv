@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { makeTimestamp } from "./useAINuggets";
 import { playbackRequest, type PlayingTrack } from "@/lib/stories/playback";
-import { nextStoryResult, storyStatus } from "@/lib/stories/storyStatus";
+import { nextStoryResult } from "@/lib/stories/nextStoryResult";
+import { storyStatus } from "@/lib/stories/storyStatus";
 import { followEmptyFeed } from "@/lib/stories/followEmptyFeed";
 import { followSharedSong, type SongMemory } from "@/lib/stories/followSharedSong";
 import { followSongGap, songGapKey } from "@/lib/stories/followSongGap";

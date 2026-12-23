@@ -43,13 +43,24 @@ it.each(["covered", "lost"])("checks for a newly saved song with an artist card 
   expect(submit).toHaveBeenCalledTimes(1);
 });
 
-it("does not post again after a lost acknowledgement and an idle read", async () => {
-  const refresh = vi.fn(), submit = vi.fn().mockRejectedValue(Error("lost"));
+it.each(["covered", "lost"])("leaves an unchanged artist story alone after an idle read (%s)", async outcome => {
+  const show = vi.fn(), refresh = vi.fn();
+  const submit = outcome === "covered" ? vi.fn().mockResolvedValue(outcome) : vi.fn().mockRejectedValue(Error("lost"));
   const initial: StoryFeed = { stories: [artist], generating: false, songGap: { ...gap, refresh } };
-  refresh.mockResolvedValue(initial);
-  await followSongGap(initial, signal, vi.fn(), new Set(), submit);
+  refresh.mockResolvedValue({ ...initial, stories: [{ ...artist }] });
+  await followSongGap(initial, signal, show, new Set(), submit);
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(submit).toHaveBeenCalledTimes(1);
+  expect(show).not.toHaveBeenCalled();
+});
+
+it.each(["corrected", "removed"])("updates an artist card that was %s during the check", async change => {
+  const show = vi.fn();
+  const stories = change === "corrected" ? [{ ...artist, text: "New copy", source: { url: "https://example.org/new" } }] : [];
+  const refresh = vi.fn().mockResolvedValue({ stories, generating: false });
+  const initial: StoryFeed = { stories: [artist], generating: false, songGap: { ...gap, refresh } };
+  await followSongGap(initial, signal, show, new Set(), async () => "covered");
+  expect(show.mock.lastCall?.[0].stories).toEqual(stories);
 });
 
 it("follows a live job found on the recheck without asking for another", async () => {
