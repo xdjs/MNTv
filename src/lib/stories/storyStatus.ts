@@ -5,6 +5,7 @@ export function storyStatus(feed: StoryFeed | null | undefined) {
   if (feed === undefined) return "Checking for stories";
   if (feed === null) return "Stories unavailable";
   if (feed.stories.length) return "";
+  if (feed.lookupUnavailable) return "Artist lookup temporarily unavailable";
   if (feed.unmatched) return "Couldn’t identify this recording";
   if (feed.missing) return "This artist isn’t on Music Nerd yet";
   if (feed.generating) return "MusicNerd is researching";

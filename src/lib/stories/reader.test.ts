@@ -180,3 +180,43 @@ describe("public Stories reader", () => {
     expect(empty.gap).toBeDefined();
   });
 });
+
+it("keeps concurrent Browse failures separate and respects an explicit retry time", async () => {
+  vi.useFakeTimers();
+  try {
+    const credits = ["D", "E", "F"].map(name => ({provider: "spotify" as const, name, id: name.repeat(22)}));
+    const lookup = vi.fn(async () => Response.json({}, { status: 503, headers: { "Retry-After": "95" } }));
+    vi.stubGlobal("fetch", lookup);
+    const browse = () => Promise.all(credits.map(credit => readStories({credit}, signal)));
+    expect((await browse()).every(feed => feed.lookupUnavailable)).toBe(true);
+    vi.advanceTimersByTime(65000);
+    await browse();
+    expect(lookup).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(31000);
+    await browse();
+    expect(lookup).toHaveBeenCalledTimes(6);
+  } finally { vi.useRealTimers(); }
+});
+
+it.each([503,429])("handles unavailable artist lookup (%s) separately from a missing artist and pauses just this ID", async status => {
+  vi.useFakeTimers();
+  try {
+    const failed = { provider: "spotify" as const, name: "Band", id: String(status).padStart(22,"q") };
+    const retry = { ...artist, name: failed.name, spotify: failed.id };
+    const search = vi.fn().mockResolvedValueOnce(Response.json({error:"Artist search is unavailable"}, {status}))
+      .mockResolvedValueOnce(Response.json({artists:[]}))
+      .mockResolvedValueOnce(Response.json({artists:[retry]}))
+      .mockResolvedValueOnce(Response.json({ status:"ok",artistId:id,generating:false,stories:{track:[],album:[],artist:[story]} }));
+    vi.stubGlobal("fetch",search);
+    const feed = await readStories({credit:failed,track:request.track},signal);
+    expect(storyStatus(feed)).toBe("Artist lookup temporarily unavailable");
+    expect(feed).not.toHaveProperty("missing");
+    expect(feed).not.toHaveProperty("gap");
+    await expect(readArtistUpdates(failed.name,failed.id,false,signal)).rejects.toThrow();
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(await readStories(request,signal)).toMatchObject({ missing:true });
+    vi.advanceTimersByTime(61000);
+    expect((await readStories({credit:failed},signal)).stories).toHaveLength(1);
+    expect(search).toHaveBeenCalledTimes(4);
+  } finally { vi.useRealTimers(); }
+});

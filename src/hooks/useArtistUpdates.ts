@@ -1,4 +1,4 @@
-import { readArtistUpdates, STAGING_STORIES } from "@/lib/stories/reader";
+import { readArtistUpdates, sameLabel, STAGING_STORIES, updatesForCredit } from "@/lib/stories/reader";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import type { FactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -6,6 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { readAppleStorefront } from "@/lib/appleStorefront";
 import type { UserProfile } from "@/mock/types";
 import { useStoriesEnvironment } from "./useStoriesEnvironment";
+import { appleBrowseCredits } from "@/lib/stories/appleBrowseCredits";
 
 /**
  * One item for the "Your artists, lately" row on Browse.
@@ -48,6 +49,8 @@ export interface ArtistUpdate {
 export interface ArtistUpdateGroup {
   artistName: string;
   updates: ArtistUpdate[] | null;
+  /** The lookup failed. We do not know whether this artist has stories. */
+  unavailable?: boolean;
 }
 
 interface UseArtistUpdatesOptions {
@@ -222,7 +225,9 @@ export function useArtistUpdates(
       window.removeEventListener("focus", recheck);
     };
   }, []);
-  const topArtistsSig = JSON.stringify(rotatedArtists.map((name) => [name, artistIds[name]]));
+  const songs = apple && STAGING_STORIES ? (profile?.trackImages ?? []).slice(0, 15)
+    .map(({ uri, title, artist }) => ({ uri, title, artist })) : [];
+  const topArtistsSig = JSON.stringify([rotatedArtists.map(name => [name, artistIds[name]]), songs]);
 
   useEffect(() => {
     setReadFrom(environment);
@@ -243,6 +248,14 @@ export function useArtistUpdates(
 
     let cancelled = false;
     const controller = new AbortController();
+    // The Apple taste feed mixes recent songs with heavy rotation artists.
+    // Only fill a missing song sample. Never override a conflicting sample.
+    const missing = apple && STAGING_STORIES ? artists.flatMap(name => {
+      const id = artistIds[name];
+      const sampled = songs.some(track => track.uri?.startsWith("apple:song:") && sameLabel(track.artist, name));
+      return id && !sampled ? [{ id, name }] : [];
+    }) : [];
+    const fallback = missing.length ? appleBrowseCredits(missing, storefront, controller.signal) : undefined;
 
     async function fetchOne(artist: string): Promise<void> {
       const artistId = artistIds[artist];
@@ -252,7 +265,11 @@ export function useArtistUpdates(
       try {
         if (STAGING_STORIES) {
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
-          const updates = await readArtistUpdates(artist, artistId, apple, signal);
+          let updates = await readArtistUpdates(artist, artistId, apple, signal);
+          if (!updates.length && fallback && artistId && !cancelled) {
+            const credit = await fallback(artist, artistId, signal);
+            if (credit) updates = await updatesForCredit(artist, artistId, credit, signal);
+          }
           if (!cancelled) setGroups(prev => prev.map(g => g.artistName === artist ? { ...g, updates } : g));
           return;
         }
@@ -309,7 +326,7 @@ export function useArtistUpdates(
           console.warn(`[artist-updates] ${artist} threw:`, e);
         }
         setGroups((prev) =>
-          prev.map((g) => (g.artistName === artist ? { ...g, updates: [] } : g)),
+          prev.map((g) => (g.artistName === artist ? { ...g, updates: [], unavailable: true } : g)),
         );
       } finally {
         inFlightRef.current.delete(key);

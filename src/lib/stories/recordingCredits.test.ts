@@ -171,3 +171,43 @@ it("carries the other artists Spotify credits on an Apple Music song, only those
   expect(solo).not.toHaveProperty("others");
   expect(solo?.song).toBe("QZES72300002");
 });
+
+const solo = {
+  id: "334186573", type: "songs",
+  attributes: { name: "Sara Smile", artistName: "Daryl Hall & John Oates", albumName: "Do What You Want, Be What You Are", isrc: "USRC17500581" },
+  relationships: { artists: { data: [{ id: "180586", type: "artists" }] } },
+};
+const duo = { provider: "deezer" as const, id: "3529", name: "Hall & Oates", soloSpotifyId: "77tT1kLj6mCWtFNqiOmP9H" };
+const sameRecording = { id: duo.soloSpotifyId, track: "4DB4IOHzLFfwVK6ZyGQGYs", name: solo.attributes.artistName };
+
+it("checks an alternate artist name against the same recording and exact saved artist ID", async () => {
+  known.mockResolvedValue(duo);
+  lookup.mockResolvedValue(sameRecording);
+  expect(await resolve(solo)).toEqual({
+    credit: { provider: "spotify", id: duo.soloSpotifyId, name: duo.name },
+    track: solo.attributes.name, album: solo.attributes.albumName, song: solo.attributes.isrc,
+  });
+  expect(lookup).toHaveBeenCalledWith(solo.attributes.isrc, expect.any(AbortSignal));
+});
+
+it("never infers an alias from names, conflicting IDs, shared billing or an incomplete catalog answer", async () => {
+  known.mockResolvedValue(duo);
+  for (const reply of [undefined, { ...sameRecording, id: "x".repeat(22) }, { ...sameRecording, name: "Unrelated" },
+    { ...sameRecording, track: undefined }, { ...sameRecording, others: [{ name: "Guest", id: "a".repeat(22) }] }]) {
+    lookup.mockResolvedValue(reply);
+    expect(await resolve(solo)).toBeUndefined();
+  }
+  lookup.mockResolvedValue(sameRecording);
+  expect(await resolve({ ...solo, relationships: { artists: { data: [
+    ...solo.relationships.artists.data, { id: "3529", type: "artists" },
+  ] } } })).toBeUndefined();
+  known.mockResolvedValue({ ...duo, others: [{ provider: "deezer", name: "Guest", id: "11" }] });
+  expect(await resolve(solo)).toBeUndefined();
+  known.mockResolvedValue({ ...duo, provider: "spotify", id: "b".repeat(22) });
+  expect(await resolve(solo)).toBeUndefined();
+  known.mockResolvedValue({ ...duo, soloSpotifyId: undefined });
+  expect(await resolve(solo)).toBeUndefined();
+  known.mockResolvedValue(duo);
+  lookup.mockRejectedValue(new Error("offline"));
+  expect(await resolve(solo)).toBeUndefined();
+});

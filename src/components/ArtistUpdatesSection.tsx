@@ -22,8 +22,7 @@ import type { UserProfile } from "@/mock/types";
  *
  * While the hook is still fetching a given artist, that row renders
  * skeleton cards so the user sees something is coming without a blank
- * gap. Once `group.updates !== null` is an empty array, the row is
- * omitted entirely (silent drop rather than a "no updates" toast).
+ * gap. With no cards, keep the profile accessible in a compact list.
  */
 
 interface Props {
@@ -135,13 +134,17 @@ function ArtistUpdatesSectionInner({
     openArtistAtNugget(expandedUpdate);
   }, [expandedUpdate, openArtistAtNugget]);
 
-  if (groups.length === 0) return null;
+  const rows = groups.filter(group => group.updates === null || group.updates.length);
+  const profiles = groups.filter(group => group.updates?.length === 0 && artistIds[group.artistName]);
+  const unavailable = groups.some(group => group.unavailable);
+  if (!rows.length && !profiles.length && !unavailable) return null;
+  const profilePath = (name: string) => `/artist/${activeService}::${artistIds[name]}::${encodeURIComponent(name)}`;
 
   return (
     <section className="mb-6 md:mb-10">
       <div className="px-4 md:px-10 mb-3 flex items-center gap-2">
         <p className="text-xs uppercase tracking-widest text-white/40">
-          Your artists, lately
+          {rows.length ? "Your artists, lately" : "Your artists"}
         </p>
         {showProgress && (
           <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-rose-300/70">
@@ -152,28 +155,41 @@ function ArtistUpdatesSectionInner({
       </div>
 
       <div className="flex flex-col gap-4 md:gap-6">
-        {groups.map((group) => {
-          // Hide rows that finished with zero updates — don't clutter
-          // Browse with an empty "SOMEONE" label for an artist we
-          // couldn't resolve on Spotify.
-          if (group.updates !== null && group.updates.length === 0 && !artistIds[group.artistName]) return null;
-
-          return (
-            <ArtistRow
-              key={group.artistName}
-              group={group}
-              artistHref={artistIds[group.artistName]
-                ? `/artist/${activeService}::${artistIds[group.artistName]}::${encodeURIComponent(group.artistName)}`
-                : activeService === "spotify" && group.updates?.[0]?.artistId
-                  ? `/artist/spotify::${group.updates[0].artistId}::${encodeURIComponent(group.artistName)}`
-                  : `/artist/real::${encodeURIComponent(group.artistName)}`}
-              onExpand={(u) => { cancel(); setExpandedKey(cardKey(u)); }}
-              onPlay={playTrack}
-              playPending={pending}
-            />
-          );
-        })}
+        {rows.map((group) => (
+          <ArtistRow
+            key={group.artistName}
+            group={group}
+            artistHref={artistIds[group.artistName]
+              ? profilePath(group.artistName)
+              : activeService === "spotify" && group.updates?.[0]?.artistId
+                ? `/artist/spotify::${group.updates[0].artistId}::${encodeURIComponent(group.artistName)}`
+                : `/artist/real::${encodeURIComponent(group.artistName)}`}
+            onExpand={(u) => { cancel(); setExpandedKey(cardKey(u)); }}
+            onPlay={playTrack}
+            playPending={pending}
+          />
+        ))}
+        {profiles.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 md:px-10">
+            {profiles.map(({ artistName }) => (
+              <Link key={artistName} to={profilePath(artistName)} aria-label={`Open ${artistName} profile`}
+                className="flex min-h-11 max-w-full items-center gap-2 rounded-lg hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                <RemoteImage
+                  src={profile?.artistImages?.[artistName]} alt=""
+                  className="h-9 w-9 shrink-0 rounded-full object-cover ring-2 ring-white/10"
+                  fallback={<div className="h-9 w-9 shrink-0 rounded-full bg-gradient-to-br from-rose-400/40 to-pink-500/40 ring-2 ring-white/10" />}
+                />
+                <span className="truncate text-sm font-bold tracking-tight text-foreground md:text-base">{artistName}</span>
+              </Link>
+            ))}
+          </div>
+        )}
       </div>
+      {unavailable && (
+        <p role="status" className="mt-2 px-4 md:px-10 text-sm text-muted-foreground">
+          {rows.length ? "Some artist updates are temporarily unavailable." : "Artist updates are temporarily unavailable."}
+        </p>
+      )}
 
       {error && !expandedUpdate && <p role="alert" className="px-4 md:px-10 text-sm text-red-300">{error}</p>}
       <AnimatePresence>
@@ -256,9 +272,6 @@ function ArtistRow({ artistHref, group, onExpand, onPlay, playPending }: ArtistR
           {group.artistName}
         </span>
       </Link>
-      {!loading && facts.length === 0 && (
-        <p className="px-4 md:px-10 text-sm text-white/50">No updates available.</p>
-      )}
       <div
         className="flex gap-3 overflow-x-auto px-4 md:px-10 pb-2 scrollbar-hide"
         style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}

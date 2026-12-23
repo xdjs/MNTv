@@ -12,7 +12,7 @@ it("asks the server for the artist of a recording code and remembers the answer"
   expect(await spotifyRecordingArtist("USAAA2000001", signal)).toEqual({ id: "a".repeat(22), name: "Test Artist" });
   expect(await spotifyRecordingArtist("USAAA2000001", signal)).toEqual({ id: "a".repeat(22), name: "Test Artist" });
   expect(invoke).toHaveBeenCalledTimes(1);
-  expect(invoke).toHaveBeenCalledWith("spotify-recording", { body: { isrc: "USAAA2000001" } });
+  expect(invoke).toHaveBeenCalledWith("spotify-recording", { body: { isrc: "USAAA2000001" }, signal });
 });
 
 it("returns nothing for a malformed code, an error, an unusable reply or a cancelled read", async () => {
@@ -24,6 +24,9 @@ it("returns nothing for a malformed code, an error, an unusable reply or a cance
   expect(await spotifyRecordingArtist("USAAA2000002", signal)).toBeUndefined();
   invoke.mockResolvedValueOnce({ data: { artist: null }, error: null });
   expect(await spotifyRecordingArtist("USAAA2000002", signal)).toBeUndefined();
+  invoke.mockResolvedValueOnce({ data: { artist: { id: "a".repeat(22), name: "Shared", track: "b".repeat(22),
+    others: [{ id: "incomplete" }] } }, error: null });
+  expect(await spotifyRecordingArtist("USAAA2000004", signal)).toBeUndefined();
   const stopped = new AbortController();
   invoke.mockImplementationOnce(async () => {
     stopped.abort();

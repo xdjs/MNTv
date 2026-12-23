@@ -67,6 +67,8 @@ export type StoryFeed = {
   research?: "starting" | "failed" | "finished" | "disabled";
   limited?: boolean;
   delayed?: boolean;
+  /** The identity service is unavailable. A retry may resolve the artist. */
+  lookupUnavailable?: boolean;
   /** The app could not confirm which recording is playing. */
   unmatched?: boolean;
   /** The recording is known, but Music Nerd has no single artist for its credit. */
@@ -83,14 +85,34 @@ export type StoryFeed = {
 };
 const empty: StoryFeed = { stories: [], generating: false };
 
+class ArtistLookupUnavailable extends Error {}
+// Rotating artists, tab focus and the player can all request the same
+// lookup. Briefly remember a provider outage for just that API and ID.
+const pausedLookups = new WeakMap<StoriesApi, Map<string, number>>();
+
 // A read stays on the API it started with, from the artist lookup on.
 function get(api: StoriesApi, path: string, signal: AbortSignal): Promise<unknown> {
   return untilSwitched(api, signal, async request => {
     if (!api.origin) throw new Error("Music Nerd Stories unavailable");
+    const lookup = path.startsWith("/api/artists?");
+    if (lookup && (pausedLookups.get(api)?.get(path) ?? 0) > Date.now()) throw new ArtistLookupUnavailable();
     const response = await fetch(api.origin + path, {
       credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", redirect: "error", signal: request,
     });
+    if (lookup && !request.aborted && (response.status === 429 || response.status === 503)) {
+      // Another artist may have finished while this request was in flight.
+      const entries = pausedLookups.get(api) ?? new Map<string, number>();
+      if (entries.size >= 32) entries.delete(entries.keys().next().value!);
+      const retry = response.headers.get("Retry-After")?.trim();
+      const now = Date.now();
+      const until = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? "");
+      const retryAt = Number.isFinite(until) && until > now ? until : now + 60_000;
+      entries.set(path, Math.max(retryAt, entries.get(path) ?? 0));
+      pausedLookups.set(api, entries);
+      throw new ArtistLookupUnavailable();
+    }
     if (!response.ok) throw new Error("Music Nerd Stories unavailable");
+    if (lookup) pausedLookups.get(api)?.delete(path);
     return response.json();
   });
 }
@@ -188,6 +210,15 @@ export async function resolveArtist(api: StoriesApi, { provider, id, name }: Art
 
 /** GET only. Never send a client credential, profile, tier or listening history. */
 export async function readStories(request: StoryRequest, signal: AbortSignal): Promise<StoryFeed> {
+  try {
+    return await loadStories(request, signal);
+  } catch (error) {
+    if (error instanceof ArtistLookupUnavailable) return { ...empty, lookupUnavailable: true };
+    throw error;
+  }
+}
+
+async function loadStories(request: StoryRequest, signal: AbortSignal): Promise<StoryFeed> {
   const api = storiesApi();
   const artistId = await resolveArtist(api, request.credit, signal);
   if (signal.aborted) return empty;
@@ -364,7 +395,14 @@ export async function readArtistUpdates(artist: string, id: string | undefined, 
   if (!id) return [];
   const credit = apple ? appleArtists.get(id) : { provider: "spotify" as const, id, name: artist };
   if (!credit || !sameLabel(credit.name, artist)) return [];
-  const { stories } = await readStories({ credit }, signal);
+  return updatesForCredit(artist, id, credit, signal);
+}
+
+/** Keep the page's service ID for navigation even if the verified story credit is on another service. */
+export async function updatesForCredit(artist: string, id: string, credit: ArtistCredit, signal: AbortSignal): Promise<ArtistUpdate[]> {
+  if (!sameLabel(credit.name, artist)) return [];
+  const { stories, lookupUnavailable } = await readStories({ credit }, signal);
+  if (lookupUnavailable) throw new ArtistLookupUnavailable();
   return stories.map(story => ({
     artistId: id, artistName: artist, artistImageUrl: story.imageUrl || "",
     kind: "fact", headline: story.headline, body: story.text, source: storySource(story), nuggetId: story.id,
