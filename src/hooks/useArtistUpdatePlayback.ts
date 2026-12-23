@@ -49,15 +49,12 @@ export function useArtistUpdatePlayback(streamingService?: string, onStarted?: (
           // Match the exact album identity, including collaborative credits.
           const albumName = target.album || target.title;
           const clean = (value: string) => value.replace(/"/g, "");
-          const query = service === "spotify"
-            ? `artist:"${clean(artist)}" album:"${clean(albumName)}"`
-            : `${artist} ${albumName}`;
+          const query = `artist:"${clean(artist)}" album:"${clean(albumName)}"`;
           const searched = await supabase.functions.invoke("spotify-search", {
             body: withAppleStorefront({ query, service }, service),
           });
           firstTrack = !searched.error && (searched.data?.tracks as (PlayableTrack & { albumUri?: string })[] | undefined)?.find((t) =>
-            t.title && t.albumUri === target.uri &&
-            t.uri?.startsWith(service === "apple" ? "apple:song:" : "spotify:track:"),
+            t.title && t.albumUri === target.uri && t.uri?.startsWith("spotify:track:"),
           );
         }
         if (!firstTrack) throw new Error("Release tracks unavailable");

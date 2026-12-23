@@ -28,6 +28,7 @@ describe("HomeStoriesRail", () => {
     m.home.mockResolvedValue([]);
     const { container } = render(<HomeStoriesRail songs={[song]} onPlay={vi.fn()} />);
     await waitFor(() => expect(m.home).toHaveBeenCalled());
+    expect(m.home.mock.calls[0][4]).toBe(false);
     expect(container).toBeEmptyDOMElement();
   });
 

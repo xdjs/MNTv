@@ -7,13 +7,18 @@ import { pathToFileURL } from 'node:url';
 const review = [
   ['the staging Music Nerd API', 'musicnerd-api-staging'],
   ['the staging TV host', 'staging.mntv.musicnerd.net'],
+  ['a staging catalog binding', '1347421223:1460045044:QZARB1844151'],
 ];
 const internal = [
   ['the server switch setting', 'mntv:stories-environment'],
   ['the server switch control', 'API environment'],
 ];
 const rules = {
-  public: { forbidden: [...review, ...internal], required: [] },
+  public: { forbidden: [...review, ...internal], required: [
+    ['the production Music Nerd API', 'https://api.musicnerd.net'],
+    ['the Stories reader', 'Unexpected Stories artist'],
+    ['recording credit resolution', 'recording-artists'],
+  ] },
   review: { forbidden: internal, required: [] },
   internal: { forbidden: [], required: [review[0], ...internal] },
 };

@@ -62,7 +62,7 @@ describe("Apple latest release credits", () => {
     const result = await fetchAppleUpdateCatalog("token", "us", "123");
     expect(result?.release?.name).toBe("KILL EM");
     expect(result?.release?.artists.map((a) => a.name)).toEqual(["jnthn", "Pete Rango"]);
-    expect(result?.release?.artists[0].id).toBe("123");
+    expect(result?.release?.artists[0]).toMatchObject({ id: "123" });
   });
 
   it("keeps a solo release credited to the artist alone", async () => {

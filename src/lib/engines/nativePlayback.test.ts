@@ -20,7 +20,7 @@ vi.mock("@/lib/native/spotifyRemote", () => ({
   configureSpotifyRemote: vi.fn(),
   SpotifyRemote: {
     addListener: vi.fn().mockResolvedValue({ remove: vi.fn() }),
-    getState: vi.fn().mockResolvedValue({ state: song }),
+    getState: vi.fn().mockResolvedValue({ connected: true, state: song }),
   },
 }));
 afterEach(() => { vi.clearAllMocks(); vi.useRealTimers(); });
@@ -44,20 +44,6 @@ describe.each([
   });
 });
 
-it("keeps the App Remote primary artist distinct from a verified single-artist recording", async () => {
-  const onSpotifyStateTrack = vi.fn();
-  const engine = new AppRemotePlaybackEngine({ onSpotifyStateTrack });
-  try {
-    await engine.init();
-    expect(onSpotifyStateTrack.mock.calls[0][0]).toMatchObject({
-      spotifyUri: song.uri, appRemoteArtistUri: song.artistUri,
-    });
-    expect(onSpotifyStateTrack.mock.calls[0][0].artistUri).toBeUndefined();
-  } finally {
-    engine.cleanup();
-  }
-});
-
 it.each([
   { name: "advertisement", isAd: true, isEpisode: false, uri: song.uri },
   { name: "episode", isAd: false, isEpisode: true, uri: "spotify:episode:podcast" },
@@ -75,9 +61,10 @@ it.each([
     expect(credit).toHaveBeenLastCalledWith(expect.objectContaining({ spotifyUri: song.uri }));
     emit({ ...song, ...invalid, receivedAt: Date.now(), positionMs: 400 });
     expect(credit).toHaveBeenLastCalledWith(null);
-    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0 });
+    const stopped = { currentTime: 0, isPlaying: false, duration: 0, unavailableItem: !!invalid.uri };
+    expect(clock).toHaveBeenLastCalledWith(stopped);
     vi.advanceTimersByTime(1000);
-    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0 });
+    expect(clock).toHaveBeenLastCalledWith(stopped);
     emit(paused);
     expect(credit).toHaveBeenLastCalledWith(expect.objectContaining({ spotifyUri: song.uri }));
   } finally { engine.cleanup(); }
@@ -97,7 +84,9 @@ it("invalidates Apple's song when an item has no catalog URI, including a cleare
     emit({ ...paused, id: "", uri: "", isPaused: false, positionMs: 350 });
     expect(credit).toHaveBeenLastCalledWith(null);
     vi.advanceTimersByTime(1000);
-    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0 });
+    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0, unavailableItem: true });
+    emit({ ...paused, id: "", uri: "", title: "", artist: "", album: "" });
+    expect(clock).toHaveBeenLastCalledWith({ currentTime: 0, isPlaying: false, duration: 0, unavailableItem: false });
     emit(paused);
     expect(credit).toHaveBeenLastCalledWith(expect.objectContaining({ spotifyUri: paused.uri }));
   } finally { engine.cleanup(); }

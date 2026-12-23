@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Capture listeners registered by the Spotify Player
-const listeners = new Map<string, Function>();
+const listeners = new Map<string, (event: unknown) => void>();
 const mockPlayer = {
   connect: vi.fn().mockResolvedValue(undefined),
   disconnect: vi.fn(),
@@ -9,7 +9,7 @@ const mockPlayer = {
   resume: vi.fn(),
   seek: vi.fn(),
   getCurrentState: vi.fn().mockResolvedValue(null),
-  addListener: vi.fn((event: string, cb: Function) => {
+  addListener: vi.fn((event: string, cb: (event: unknown) => void) => {
     listeners.set(event, cb);
   }),
 };
@@ -30,7 +30,7 @@ vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
     vi.spyOn(document.head, "appendChild").mockImplementationOnce((node) => {
       const result = origAppend(node);
       // Fire the global callback that the SDK loader is waiting for
-      (window as any).onSpotifyWebPlaybackSDKReady?.();
+      window.onSpotifyWebPlaybackSDKReady?.();
       return result;
     });
   }
@@ -53,6 +53,40 @@ describe("SpotifyPlaybackEngine", () => {
       getOAuthToken: vi.fn().mockResolvedValue("fake-token"),
       onReady,
     });
+  });
+
+  it("ignores a late token for a skipped selection, even after a return to the same ID", async () => {
+    let release!: (token: string) => void;
+    const getOAuthToken = vi.fn(async () => "ready")
+      .mockImplementationOnce(() => new Promise<string>(resolve => { release = resolve; }));
+    engine = new SpotifyPlaybackEngine({ getOAuthToken });
+    await engine.init();
+    listeners.get("ready")?.({ device_id: "device-1" });
+    const first = engine.loadTrack("spotify:track:first");
+    await engine.loadTrack("spotify:track:second");
+    await engine.loadTrack("spotify:track:first");
+    release("late");
+    await first;
+    expect(fetch).toHaveBeenCalledTimes(2);
+    engine.cleanup();
+  });
+
+  it("clears music on a non-song item and never uses its position to finish the next song", async () => {
+    const onSpotifyStateTrack = vi.fn();
+    const end = vi.fn();
+    engine = new SpotifyPlaybackEngine({ getOAuthToken: async () => "ready", onSpotifyStateTrack });
+    await engine.init();
+    engine.onTrackEnd(end);
+    listeners.get("ready")?.({ device_id: "device-1" });
+    await engine.loadTrack("spotify:track:first");
+    const report = (uri: string, paused: boolean, position: number) => listeners.get("player_state_changed")?.({
+      track_window: { current_track: { uri } }, paused, position, duration: 150000,
+    });
+    report("spotify:episode:show", false, 25000);
+    expect(onSpotifyStateTrack).toHaveBeenLastCalledWith(null);
+    report("spotify:track:first", true, 0);
+    expect(end).not.toHaveBeenCalled();
+    engine.cleanup();
   });
 
   it("auto-plays a pending URI when onReady fires after loadTrack", async () => {

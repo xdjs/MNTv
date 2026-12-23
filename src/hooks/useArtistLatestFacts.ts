@@ -1,4 +1,5 @@
-import { readArtistUpdates, STAGING_STORIES } from "@/lib/stories/reader";
+import type { ArtistSong } from "@/lib/stories/applePageCredit";
+import { readArtistUpdates, SHARED_STORIES } from "@/lib/stories/reader";
 import { watchStoryRead } from "@/lib/stories/watchStoryRead";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import { useEffect, useState } from "react";
@@ -32,12 +33,14 @@ export function useArtistLatestFacts(
   tier: "casual" | "curious" | "nerd",
   artistId?: string,
   service: "apple" | "spotify" = "spotify",
+  songs: ArtistSong[] = [],
 ): { updates: ArtistUpdate[]; loading: boolean } {
   const storefront = service === "apple" ? readAppleStorefront() : "";
   const [updates, setUpdates] = useState<ArtistUpdate[]>([]);
   const [loading, setLoading] = useState(false);
   const environment = useStoriesEnvironment();
-  const identity = JSON.stringify([artistName, artistId, service, environment]);
+  const own = JSON.stringify(service === "apple" ? songs.slice(0, 10).map(({ uri, title, artist }) => ({ uri, title, artist })) : []);
+  const identity = JSON.stringify([artistName, artistId, service, environment, own]);
   const [loadedFor, setLoadedFor] = useState("");
 
   useEffect(() => {
@@ -49,9 +52,9 @@ export function useArtistLatestFacts(
     let cancelled = false;
     setUpdates([]);
     setLoading(true);
-    if (STAGING_STORIES) {
+    if (SHARED_STORIES) {
       return watchStoryRead(
-        signal => readArtistUpdates(artistName, artistId, service === "apple", signal),
+        signal => readArtistUpdates(artistName, artistId, service === "apple", signal, JSON.parse(own)),
         rows => {
           setLoadedFor(identity);
           setUpdates(rows ?? []);
@@ -87,7 +90,7 @@ export function useArtistLatestFacts(
       }
     })();
     return () => { cancelled = true; };
-  }, [artistName, tier, artistId, service, storefront, identity]);
+  }, [artistName, tier, artistId, service, storefront, identity, own]);
 
-  return { updates: STAGING_STORIES && identity !== loadedFor ? [] : updates, loading };
+  return { updates: SHARED_STORIES && identity !== loadedFor ? [] : updates, loading };
 }

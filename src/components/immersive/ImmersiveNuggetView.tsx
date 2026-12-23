@@ -1,12 +1,13 @@
 import { setCurrentCard } from "@/lib/stories/currentCard";
 import StoryResearchStatus from "@/components/StoryResearchStatus";
-import { STAGING_STORIES } from "@/lib/stories/reader";
-import { savedStoryKey } from "@/lib/stories/savedStoryKey";
+import { SHARED_STORIES, STAGING_STORIES } from "@/lib/stories/reader";
+import { storyLink } from "@/lib/stories/storyLink";
+import { BookmarkButton } from "@/components/BookmarkButton";
 import { ensureSupabaseSession } from "@/lib/ensureSupabaseSession";
 import { hasFactEvidence } from "../../../supabase/functions/_shared/hasFactEvidence";
-import { memo, useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Loader2, Heart } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { usePlayer } from "@/contexts/PlayerContext";
 import { supabase } from "@/integrations/supabase/client";
 import type { Nugget, Source } from "@/mock/types";
@@ -17,7 +18,6 @@ import WebMiniPlayer from "./MiniPlayer";
 import FloatingPlayer from "@/components/native/FloatingPlayer";
 import { useNuggetPacer } from "./useNuggetPacer";
 import { nuggetHoldMs } from "@/lib/nuggetPacing";
-import { useBookmarks } from "@/hooks/useBookmarks";
 import { isSafeUrl } from "@/lib/urlSafety";
 import { RecommendedArtistButton, RecommendedTrackButton } from "./RecommendedButtons";
 import ArtistMentionText from "./ArtistMentionText";
@@ -29,6 +29,8 @@ interface ImmersiveNuggetViewProps {
   sources: Map<string, Source>;
   coverArtUrl: string;
   spotifyAlbumArt?: string;
+  pendingSelection?: boolean;
+  retryPlayback?: () => void;
   trackTitle: string;
   artist: string;
   onClose: () => void;
@@ -50,68 +52,6 @@ interface ImmersiveNuggetViewProps {
 // A server-side guard in the edge function would be the robust long-term fix.
 let deepDiveSessionCount = 0;
 const MAX_DEEP_DIVES_PER_SESSION = 10;
-
-// Pulled out of the nugget-card JSX so the saved-state computation isn't
-// an IIFE inside useCallback's return value (fewer closures to reason about
-// in the memo dep array, easier to read). Takes only the two functions
-// it needs from useBookmarks rather than the whole hook return value, so
-// the component doesn't re-render on unrelated bookmark state changes.
-type BookmarksApi = ReturnType<typeof useBookmarks>;
-const BookmarkButton = memo(function BookmarkButton({
-  activeNugget,
-  activeSource,
-  artist,
-  trackTitle,
-  isBookmarked,
-  toggle,
-}: {
-  activeNugget: Nugget;
-  activeSource: Source | null | undefined;
-  artist: string;
-  trackTitle: string;
-  isBookmarked: BookmarksApi["isBookmarked"];
-  toggle: BookmarksApi["toggle"];
-}) {
-  // Keep only the ID in this tab. The legacy bookmark endpoint persists a
-  // copy and cannot represent withdrawal of a published Music Nerd story.
-  const key = savedStoryKey(activeNugget.id);
-  const [localSave, setLocalSave] = useState(() => STAGING_STORIES && sessionStorage.getItem(key) === "1");
-  const saved = STAGING_STORIES ? localSave : isBookmarked(
-    activeNugget.headline || activeNugget.text,
-    activeNugget.trackId,
-    activeNugget.kind,
-  );
-  return (
-    <button
-      aria-label={saved ? "Remove bookmark" : "Save nugget"}
-      className={`text-xs px-3 py-1.5 rounded-full active:scale-95 transition-transform flex items-center gap-1.5 ${
-        saved ? "bg-rose-500/20 text-rose-400" : "bg-white/10 text-white/60"
-      }`}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (STAGING_STORIES) {
-          if (saved) sessionStorage.removeItem(key);
-          else sessionStorage.setItem(key, "1");
-          setLocalSave(!saved);
-          return;
-        }
-        toggle({
-          trackId: activeNugget.trackId,
-          artist,
-          title: trackTitle,
-          kind: activeNugget.kind,
-          headline: activeNugget.headline || activeNugget.text,
-          body: activeNugget.text,
-          source: activeSource ?? null,
-          imageUrl: activeNugget.imageUrl ?? undefined,
-        });
-      }}
-    >
-      <Heart className="w-3 h-3" fill={saved ? "currentColor" : "none"} />
-      {saved ? "Saved" : "Save"}{STAGING_STORIES && " this session"}
-    </button>
-  );
-});
 
 /** Scroll distance (px) over which the scroll cue fades to nothing.
  *  Roughly one thumb-flick — far enough that a stray scroll doesn't
@@ -139,15 +79,21 @@ export default function ImmersiveNuggetView({
   onPrev,
   onNext,
   spotifyAlbumArt,
+  pendingSelection = false,
+  retryPlayback,
   isFresh = false,
   researching = false,
   storiesStatus,
 }: ImmersiveNuggetViewProps) {
   const MiniPlayer = isNativeApp() ? FloatingPlayer : WebMiniPlayer;
-  const { isPlaying, currentTime, duration, toggle, seek } = usePlayer();
+  const player = usePlayer();
+  const { toggle, seek, isExternalListenMode, externalPlayback } = player;
+  const isPlaying = !pendingSelection && player.isPlaying;
+  const currentTime = pendingSelection ? 0 : player.currentTime;
+  const duration = pendingSelection ? 0 : player.duration;
   const mountedRef = useRef(true);
   useEffect(() => () => { mountedRef.current = false; }, []);
-  const artUrl = coverArtUrl || spotifyAlbumArt || "";
+  const artUrl = coverArtUrl || (!pendingSelection && spotifyAlbumArt) || "";
 
   const [unlockedIds, setUnlockedIds] = useState<Set<string>>(new Set());
   const [activeIndex, setActiveIndex] = useState(0);
@@ -184,8 +130,6 @@ export default function ImmersiveNuggetView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const cueRef = useRef<HTMLDivElement>(null);
 
-  // Bookmarking — optimistic toggle, server-verified identity via edge fn.
-  const bookmarks = useBookmarks();
 
   // ── Reset on track change ──────────────────────────────────────────
   // Pacer state (queue, timer, prevUnlockedCount) is reset by useNuggetPacer
@@ -351,7 +295,7 @@ export default function ImmersiveNuggetView({
 
   // ── Media Session ──────────────────────────────────────────────────
   useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
+    if (isExternalListenMode || isNativeApp() || !("mediaSession" in navigator)) return;
     const metadata = new MediaMetadata({
       title: trackTitle, artist,
       artwork: artUrl ? [{ src: artUrl, sizes: "512x512" }] : [],
@@ -368,7 +312,7 @@ export default function ImmersiveNuggetView({
       navigator.mediaSession.setActionHandler("previoustrack", null);
       navigator.mediaSession.setActionHandler("nexttrack", null);
     };
-  }, [trackTitle, artist, artUrl, toggle, onPrev, onNext]);
+  }, [trackTitle, artist, artUrl, toggle, onPrev, onNext, isExternalListenMode]);
 
   // ── Derived state ──────────────────────────────────────────────────
   // Fallback to nuggets[0] when activeIndex is out of bounds. Without
@@ -379,6 +323,7 @@ export default function ImmersiveNuggetView({
   // nugget exists.
   const activeNugget = nuggets[activeIndex] ?? nuggets[0];
   const activeSource = activeNugget ? sources.get(activeNugget.sourceId) : undefined;
+  const companion = SHARED_STORIES && !STAGING_STORIES && storyLink(activeSource);
   // Research that lands mid-song puts its cards after the one being read.
   useEffect(() => {
     setCurrentCard(activeNugget?.sourceId);
@@ -386,7 +331,7 @@ export default function ImmersiveNuggetView({
   }, [activeNugget?.sourceId]);
   // A complete API response is available to browse immediately. The
   // playback timer still controls automatic advances.
-  const unlockedCount = STAGING_STORIES ? nuggets.length : unlockedIds.size;
+  const unlockedCount = SHARED_STORIES ? nuggets.length : unlockedIds.size;
   const isTypewriterDone = activeNugget ? typewriterDoneIds.has(activeNugget.id) : false;
   const showCard = activeNugget && !nuggetDismissed;
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
@@ -519,9 +464,10 @@ export default function ImmersiveNuggetView({
         setDeepDiveFollowUp(null);
       }
     } finally {
-      if (!mountedRef.current) return;
-      deepDiveLoadingRef.current = false;
-      setDeepDiveLoading(false);
+      if (mountedRef.current && prevTrackKeyRef.current === requestTrackKey) {
+        deepDiveLoadingRef.current = false;
+        setDeepDiveLoading(false);
+      }
     }
   }, [activeNugget, activeSource, artist, trackTitle]);
 
@@ -587,7 +533,7 @@ export default function ImmersiveNuggetView({
               backdrop. */}
           <div className="absolute bottom-0 left-0 right-0 px-5 pb-5 z-10">
             <span className="text-[10px] uppercase tracking-[0.2em] text-white/60 mb-2 block" style={{ textShadow: "0 1px 4px rgba(0,0,0,0.8)" }}>
-              {activeNugget?.kindLabel ? activeNugget.kindLabel : STAGING_STORIES && activeNugget?.kind === "context"
+              {activeNugget?.kindLabel ? activeNugget.kindLabel : SHARED_STORIES && activeNugget?.kind === "context"
                 ? "The album" : activeNugget ? (KIND_LABELS[activeNugget.kind] || activeNugget.kind) : ""}
             </span>
             <div className="min-h-[3.5rem]">
@@ -689,7 +635,7 @@ export default function ImmersiveNuggetView({
           )}
 
           <div className="flex gap-2 flex-wrap mb-3">
-            {!STAGING_STORIES && isSafeUrl(activeSource?.url) && (
+            {!SHARED_STORIES && isSafeUrl(activeSource?.url) && (
               <a href={activeSource.url} target="_blank" rel="noopener noreferrer"
                 className="text-xs px-3 py-1.5 rounded-full bg-white/10 text-white/60 active:scale-95 transition-transform">
                 View Source
@@ -697,7 +643,7 @@ export default function ImmersiveNuggetView({
             )}
             {/* A story has no Tell me more for now (Pete, 2026-12-18): the
                 deep-dive mostly repeated the story it was asked about. */}
-            {!STAGING_STORIES && (
+            {!SHARED_STORIES && (
               <button
                 className="text-xs px-3 py-1.5 rounded-full bg-primary/20 text-primary active:scale-95 transition-transform flex items-center gap-1.5"
                 onClick={(e) => { e.stopPropagation(); handleTellMeMore(); }}
@@ -708,16 +654,20 @@ export default function ImmersiveNuggetView({
                   : deepDiveText ? "Go deeper" : "Tell me more"}
               </button>
             )}
-            {activeNugget && (STAGING_STORIES || bookmarks.signedIn) && (
+            {activeNugget && (
               <BookmarkButton
                 key={activeNugget.id}
                 activeNugget={activeNugget}
                 activeSource={activeSource}
                 artist={artist}
                 trackTitle={trackTitle}
-                isBookmarked={bookmarks.isBookmarked}
-                toggle={bookmarks.toggle}
               />
+            )}
+            {companion && (
+              <a href={companion} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
+                className="text-xs px-3 py-1.5 rounded-full bg-white/10 text-white/70 active:scale-95 transition-transform">
+                Open companion
+              </a>
             )}
             {activeNugget?.recommendedArtist?.name && (
               <RecommendedArtistButton
@@ -733,14 +683,14 @@ export default function ImmersiveNuggetView({
 
           {/* A story names its source as a link under the buttons, where the
               older nuggets keep their View Source button. */}
-          {activeSource && (STAGING_STORIES && isSafeUrl(activeSource.url) ? (
+          {activeSource && (SHARED_STORIES && isSafeUrl(activeSource.url) ? (
             <a href={activeSource.url} target="_blank" rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
               className="inline-block py-1 text-xs text-white/60 underline underline-offset-2 break-words">
               Source: {activeSource.publisher || "article"}
             </a>
           ) : (
-            <p className={STAGING_STORIES ? "text-xs text-white/60 break-words" : "text-[10px] text-white/20"}>{activeSource.publisher}</p>
+            <p className={SHARED_STORIES ? "text-xs text-white/60 break-words" : "text-[10px] text-white/20"}>{activeSource.publisher}</p>
           ))}
         </div>
       </div>
@@ -751,7 +701,7 @@ export default function ImmersiveNuggetView({
     // when wave-2 lands) — and cheap, because the typewriter and
     // image children re-use the same activeNugget identity unless
     // the active nugget itself changes.
-  }, [getNuggetImage, activeNugget, activeSource, isTypewriterDone, handleTypewriterComplete, deepDiveText, deepDiveFollowUp, deepDiveLoading, deepDiveRateLimited, handleTellMeMore, bookmarks, artist, trackTitle, nuggets.length, activeIndex, unlockedCount, handleBodyScroll, scrollBodyIntoView]);
+  }, [getNuggetImage, activeNugget, activeSource, isTypewriterDone, handleTypewriterComplete, deepDiveText, deepDiveFollowUp, deepDiveLoading, deepDiveRateLimited, handleTellMeMore, companion, artist, trackTitle, nuggets.length, activeIndex, unlockedCount, handleBodyScroll, scrollBodyIntoView]);
 
   return (
     <motion.div
@@ -877,13 +827,15 @@ export default function ImmersiveNuggetView({
       <div className={isNativeApp() ? "relative z-20 bg-black px-4 pt-2" : "relative z-20 bg-black"}
         style={{ paddingBottom: isNativeApp() ? "calc(env(safe-area-inset-bottom, 0px) + 12px)" : "env(safe-area-inset-bottom, 0px)" }}>
         <MiniPlayer
+          deviceName={isExternalListenMode ? externalPlayback?.deviceName : undefined}
           artUrl={artUrl}
           trackTitle={trackTitle}
           artist={artist}
           isPlaying={isPlaying}
           progress={progress}
           duration={duration}
-          onToggle={toggle}
+          toggleDisabled={pendingSelection && !retryPlayback}
+          onToggle={retryPlayback ?? toggle}
           onSeek={seek}
           onPrev={onPrev}
           onNext={onNext}

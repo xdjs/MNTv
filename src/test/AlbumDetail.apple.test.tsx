@@ -33,7 +33,7 @@ function fakeAlbumResponse(id: string, name: string, artistId: string, artistNam
       tracks: [],
     },
     error: null,
-  } as any;
+  };
 }
 
 function renderAt(path: string) {

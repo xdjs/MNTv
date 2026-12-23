@@ -11,11 +11,12 @@ const auth = vi.hoisted(() => ({ loading: false, session: {} as object | null, u
 const start = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("@/lib/ensureSupabaseSession", () => ({ ensureSupabaseSession: start }));
-vi.mock("@/lib/stories/reader", () => ({ STAGING_STORIES: true }));
+vi.mock("@/lib/stories/reader", () => ({ STAGING_STORIES: true, SHARED_STORIES: true }));
 const build = vi.hoisted(() => ({ internal: false }));
 vi.mock("@/lib/stories/buildKind", () => ({ PUBLIC_BUILD: false, get INTERNAL_BUILD() { return build.internal; } }));
-vi.mock("@/lib/native/spotifyRemote", () => ({ isNativeApp: () => true }));
+vi.mock("@/lib/native/spotifyRemote", () => ({ isNativeApp: () => true, disconnectSpotifyRemote: vi.fn() }));
 vi.mock("@/lib/native/useMusicNerdPhoto", () => ({ useMusicNerdPhoto: () => ({ url: null }) }));
+vi.mock("@/lib/stories/homeStories", () => ({ homeStories: async () => [] }));
 vi.mock("@/components/SearchOverlay", () => ({ default: () => null }));
 const playing = vi.hoisted(() => ({ nowPlaying: undefined as object | undefined, toggle: vi.fn() }));
 vi.mock("@/lib/native/useNativeMusic", async importOriginal => ({
@@ -107,14 +108,14 @@ it("offers the API switch in Profile in the internal build only", async () => {
   saveChosenService("Spotify");
   renderHome();
   await tap(/^Profile$/);
-  expect(screen.getByText("Music plays in")).toBeVisible();
+  expect(screen.getByText("Music service")).toBeVisible();
   expect(screen.queryByText("API environment")).toBeNull();
   cleanup();
 
   build.internal = true;
   renderHome();
   await tap(/^Profile$/);
-  expect(screen.getByText("Staging · musicnerd-api-staging.vercel.app")).toBeVisible();
+  expect(screen.getByText("Staging · musicnerd-api-staging.vercel.app · Playback can request research")).toBeVisible();
 });
 
 it("resumes a paused song when it is picked from a row, leaves a playing one alone, and has no now-playing card", async () => {

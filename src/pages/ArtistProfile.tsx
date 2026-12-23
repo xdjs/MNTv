@@ -353,14 +353,13 @@ function RealArtistProfileInner({ service, artist, trackTiles, tracksLabel, trac
   const heroImage = useArtistImage(artist.name, artist.imageUrl);
   const trackRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Pull Latest Facts for this artist — shares the nugget_cache row
-  // that Browse's ArtistUpdatesSection already warmed, so a user
-  // arriving here via the Browse tap-through sees the facts instantly.
+  // Links and stories use the same evidence for this artist.
   const { updates: latestUpdates, loading: latestLoading } = useArtistLatestFacts(
     artist.name,
     STORY_DEPTH,
     artist.id,
     service,
+    trackTiles,
   );
 
   // The artist's Music Nerd links; empty unless the Stories reader is on.

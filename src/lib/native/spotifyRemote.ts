@@ -51,6 +51,7 @@ interface SpotifyRemotePlugin {
   skipNext(): Promise<void>;
   skipPrevious(): Promise<void>;
   seek(o: { positionMs: number }): Promise<void>;
+  getTrackCredit(o: { uri: string }): Promise<unknown>;
   getState(): Promise<{ connected: boolean; installed: boolean; state?: RemotePlayerState; canPlayOnDemand?: boolean }>;
   openInSpotify(o: { uri: string }): Promise<{ opened: boolean }>;
   showGetSpotify(): Promise<void>;
@@ -82,4 +83,10 @@ export function configureSpotifyRemote() {
     redirectUri: SPOTIFY_REMOTE_REDIRECT,
   });
   return configured;
+}
+
+/** Disconnect App Remote when leaving Spotify. Playback in Spotify is independent. */
+export function disconnectSpotifyRemote() {
+  configured = null;
+  void SpotifyRemote.disconnect().catch(() => {});
 }

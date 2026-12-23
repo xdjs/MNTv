@@ -7,6 +7,8 @@ export type ServiceType = "spotify" | "apple-music" | "none";
 export interface PlaybackState {
   isPlaying: boolean;
   currentTime: number;   // seconds
+  /** A definite ad, episode or uncatalogued song, distinct from a temporary empty player. */
+  unavailableItem?: boolean;
   duration?: number;      // seconds — omitted means "keep current value"
 }
 

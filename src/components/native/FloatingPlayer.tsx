@@ -13,6 +13,7 @@ interface MiniPlayerProps {
   progress: number;
   duration: number;
   onToggle: () => void;
+  toggleDisabled?: boolean;
   onSeek: (seconds: number) => void;
   onPrev?: () => void;
   onNext?: () => void;
@@ -28,6 +29,7 @@ export default function FloatingPlayer({
   progress,
   duration,
   onToggle,
+  toggleDisabled,
   onSeek,
   onPrev,
   onNext,
@@ -136,8 +138,8 @@ export default function FloatingPlayer({
               <SkipBack className="h-5 w-5 text-white" fill="white" />
             </button>
           )}
-          <button aria-label={isPlaying ? "Pause" : "Play"} onClick={onToggle}
-            className="flex h-10 w-10 items-center justify-center active:scale-90">
+          <button aria-label={isPlaying ? "Pause" : "Play"} onClick={onToggle} disabled={toggleDisabled}
+            className="flex h-10 w-10 items-center justify-center active:scale-90 disabled:opacity-30">
             {isPlaying
               ? <Pause className="h-6 w-6 text-white" fill="white" />
               : <Play className="h-6 w-6 text-white" fill="white" />}
@@ -154,6 +156,7 @@ export default function FloatingPlayer({
       <div
         className="absolute inset-x-7 bottom-0 z-10 h-3 cursor-pointer touch-none"
         onPointerDown={(e) => {
+          if (!(duration > 0)) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           scrubbingRef.current = true;
           setScrubActive(true);
