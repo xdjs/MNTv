@@ -5,7 +5,7 @@ const spotifyId = z.string().regex(/^[A-Za-z0-9]{22}$/);
 const credited = z.object({ id: spotifyId, name: z.string().trim().min(1) });
 const reply = z.object({ artist: credited.extend({
   track: spotifyId.optional().catch(undefined),
-  others: z.array(credited).max(5).optional().catch(undefined),
+  others: z.array(credited).max(5).optional(),
 }) });
 /** `track` is the song on Spotify; `others` are the artists credited after the first. */
 type Artist = { id: string; name: string; track?: string; others?: { id: string; name: string }[] };
@@ -20,7 +20,7 @@ export async function spotifyRecordingArtist(isrc: string, signal: AbortSignal):
   const saved = known.get(isrc);
   if (saved) return saved;
   if ((missed.get(isrc) ?? 0) > Date.now()) return;
-  const { data, error } = await supabase.functions.invoke("spotify-recording", { body: { isrc } });
+  const { data, error } = await supabase.functions.invoke("spotify-recording", { body: { isrc }, signal });
   const found = error ? undefined : reply.safeParse(data).data?.artist;
   if (signal.aborted) return;
   if (!found?.id || !found.name) {

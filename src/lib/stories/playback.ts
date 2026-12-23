@@ -3,6 +3,7 @@ import { remoteCredit } from "./remoteCredit";
 import { readAppleStorefront } from "@/lib/appleStorefront";
 import { mentions, sameLabel, type ArtistCredit, type StoryRequest } from "./reader";
 import { appleRecordingCredit, stagingTracks } from "./stagingCatalog";
+import { storiesApi } from "./environment";
 import { recordingArtists } from "./recordingArtists";
 import { spotifyRecordingArtist } from "./spotifyRecordingArtist";
 
@@ -35,6 +36,7 @@ function matches(input: PlayingTrack, name: string, title: string, album?: strin
 /** A supplied artist ID is a consistency check, never proof of a recording credit. */
 export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
   getSpotifyToken: () => Promise<string | null>): Promise<StoryRequest | undefined> {
+  const api = storiesApi();
   const apple = input.uri.startsWith("apple:song:");
   const prefix = apple ? "apple:song:" : "spotify:track:";
   const id = input.uri.slice(prefix.length);
@@ -78,10 +80,22 @@ export async function playbackRequest(input: PlayingTrack, signal: AbortSignal,
     others: onSpotify.others?.map(other => ({ provider: "spotify" as const, ...other })),
   } : undefined);
   const song = apple ? isrc : id;
-  const credit = apple
+  let credit = apple
     ? reviewedCredit ?? (found ? { provider: found.provider, id: found.id, name: found.name } : undefined)
     : { provider: "spotify" as const, id: item.id, name: item.name };
-  if (!credit || !(sameLabel(credit.name, item.name) || found && names(item.name, credit.name))) return;
+  if (!credit) return;
+  if (!sameLabel(credit.name, item.name) && !(found && names(item.name, credit.name))) {
+    // A duo can use its full name in both catalogs and a shorter Music Nerd
+    // name. Only accept the alternate label if this exact ISRC independently
+    // leads to the same saved Spotify ID and the full Apple credit. The reader
+    // checks that ID with the Music Nerd name again before asking for stories.
+    if (!lookup || item.ids.length !== 1 || known?.others?.length || !known?.soloSpotifyId ||
+      api !== storiesApi() || (known.provider === "spotify" && known.id !== known.soloSpotifyId)) return;
+    const check = await spotifyRecordingArtist(isrc, signal).catch(() => undefined);
+    if (signal.aborted || api !== storiesApi() || !check?.track || !spotifyId.test(check.track) || check.others?.length ||
+      check.id !== known.soloSpotifyId || !sameLabel(check.name, item.name)) return;
+    credit = { provider: "spotify", id: check.id, name: known.name };
+  }
   // Everyone else on the song, in credit order: their stories join the first artist's.
   const others = (apple
     // Apple names its shared credit in the artist line or the title ("feat. X").

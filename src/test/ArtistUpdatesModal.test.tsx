@@ -122,3 +122,28 @@ it("links the Lately artist header directly to the saved artist ID, before updat
   );
   expect(dialog()).toBeNull();
 });
+
+it("keeps profile links together and announces unavailable updates once", () => {
+  const groups = ["A", "B", "C"].map(artistName => ({ artistName, updates: [], unavailable: true }));
+  render(<MemoryRouter><ArtistUpdatesSection groups={groups}
+    profile={{ streamingService: "Spotify" } as never} artistIds={{ A: "a1", B: "a2", C: "a3" }}
+    totalCount={3} readyCount={3} /></MemoryRouter>);
+  expect(screen.getAllByRole("link")).toHaveLength(3);
+  expect(screen.getByRole("link", {name: "Open B profile"})).toHaveAttribute("href", "/artist/spotify::a2::B");
+  expect(screen.getByRole("status")).toHaveTextContent("Artist updates are temporarily unavailable");
+  expect(screen.queryByText(/No updates available/)).not.toBeInTheDocument();
+  expect(screen.getByText("Your artists")).toBeInTheDocument();
+});
+
+it("keeps verified cards first and a quiet Apple profile link for a genuinely empty feed", () => {
+  render(<MemoryRouter><ArtistUpdatesSection
+    groups={[{artistName:"No cards",updates:[]}, GROUP, { artistName:"No link",updates:[] }]}
+    profile={{ streamingService: "Apple Music" } as never} artistIds={{Turnover:"22","No cards":"23"}}
+    totalCount={3} readyCount={3} /></MemoryRouter>);
+  expect(screen.getAllByRole("link").map(a => a.getAttribute("href"))).toEqual([
+    "/artist/apple::22::Turnover", "/artist/apple::23::No%20cards",
+  ]);
+  expect(screen.getByText(GROUP.updates![0].headline)).toBeInTheDocument();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText(/No updates available/)).not.toBeInTheDocument();
+});

@@ -70,3 +70,26 @@ it("remembers nobody for half an hour and a failure for a minute, so home does n
     expect(m.invoke).toHaveBeenCalledTimes(4);
   } finally { vi.useRealTimers(); }
 });
+
+it("scopes credits and misses to the exact catalog song and ordered Apple IDs", async () => {
+  const track = "USRC17500581";
+  const first = row(1, { deezer: "3529", spotify: "a".repeat(22) });
+  m.invoke.mockResolvedValueOnce({ data: { artists: [] } })
+    .mockResolvedValueOnce({ data: { artists: [first] } })
+    .mockResolvedValueOnce({ data: { artists: [row(2, { spotify: "b".repeat(22) })] } });
+  expect(await recordingArtists(track, apple, signal())).toBeUndefined();
+  const different = { ...apple, artists: ["333"] };
+  expect(await recordingArtists(track, different, signal())).toMatchObject({ soloSpotifyId: first.spotify });
+  expect(await recordingArtists(track, { ...different, song: "444" }, signal())).toMatchObject({ id: "b".repeat(22) });
+  expect(m.invoke).toHaveBeenCalledTimes(3);
+});
+
+it("keeps Browse lookups read-only and separate from a later play", async () => {
+  const isrc = "USABC1234999";
+  m.invoke.mockResolvedValue({ data: { artists: [row(1, { spotify: "a".repeat(22) })] } });
+  const signal1 = signal();
+  await recordingArtists(isrc, { artists: apple.artists, storefront: "us" }, signal1);
+  expect(m.invoke.mock.calls[0][1].body).not.toHaveProperty("song");
+  await recordingArtists(isrc, apple, signal1);
+  expect(m.invoke.mock.calls[1][1].body).toHaveProperty("song", apple.song);
+});
