@@ -1,3 +1,4 @@
+import { storyArrivals } from "./storyArrivals";
 import type { StoryFeed } from "./reader";
 import type { Outcome } from "./requestArtistCoverage";
 import { withStoryDeadline } from "./withStoryDeadline";
@@ -18,11 +19,14 @@ export async function followEmptyFeed(
   const gap = initial.gap;
   // A recommendation may be visible while editorial coverage is still missing.
   if (!gap || signal.aborted) return;
+  const key = gap.about ? gap.artistId + "|" + gap.about.song : gap.artistId;
+  const update = storyArrivals([]);
+  let shown: StoryFeed | undefined;
   const ask = (child: AbortSignal) => gap.about ? submit!(gap.artistId, child, gap.about) : submit!(gap.artistId, child);
   try {
     if (!initial.generating) {
-      if (!submit || attempted.has(gap.artistId)) return;
-      attempted.add(gap.artistId);
+      if (!submit || attempted.has(key)) return;
+      attempted.add(key);
       apply({ stories: [], generating: false, research: "starting" });
       // A lost response may still have queued work. Recheck with GET, never a second POST.
       const outcome = await withStoryDeadline(signal, child => ask(child)).catch(() => null);
@@ -36,17 +40,13 @@ export async function followEmptyFeed(
         const current = await withStoryDeadline(signal, gap.refresh);
         if (signal.aborted) return;
         if (!current.gap || !current.generating) {
-          apply(outcome === null && current.gap ? { ...current, research: "failed" } : current);
+          apply(current.gap ? { ...current, research: outcome === null ? "failed" : "finished" } : current);
           return;
         }
       }
       apply({ stories: [], generating: true });
     }
-    attempted.add(gap.artistId);
-    // A story is shown as soon as it is saved, while the job writes the rest.
-    // The API lists newest first. Stories already on screen keep their place
-    // and later ones join behind them, so the card being read never moves.
-    const shown: string[] = [];
+    attempted.add(key);
     // The song's job, then the artist's: two more asks at most, each when a job has ended.
     let asks = gap.about && submit ? 2 : 0;
     const owed = async () => {
@@ -68,19 +68,17 @@ export async function followEmptyFeed(
         apply({ ...current, research: "finished" });
         return;
       }
-      const place = (id: string) => shown.includes(id) ? shown.indexOf(id) : shown.length;
-      const stories = [...current.stories].sort((a, b) => place(a.id) - place(b.id));
-      const added = stories.some(story => !shown.includes(story.id));
-      shown.splice(0, shown.length, ...stories.map(story => story.id));
-      if (added || !current.generating) apply({ ...current, stories });
+      const { stories, changed } = update(current.stories);
+      shown = { ...current, stories };
+      if (changed || !current.generating) apply(shown);
       if (!current.generating) {
         // The song's stories are in: the artist's are still owed.
         if (await owed()) { apply({ ...current, stories, generating: true }); continue; }
         return;
       }
     }
-    if (!signal.aborted && !shown.length) apply({ stories: [], generating: false, delayed: true });
+    if (!signal.aborted && !shown?.stories.length) apply({ stories: [], generating: false, delayed: true });
   } catch {
-    if (!signal.aborted) apply(null);
+    if (!signal.aborted) apply(shown?.stories.length ? { ...shown, generating: false } : null);
   }
 }

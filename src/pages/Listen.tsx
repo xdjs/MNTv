@@ -1,3 +1,8 @@
+import PlayHereButton from "@/components/PlayHereButton";
+import { reportedRoute } from "@/lib/reportedRoute";
+import { keepReading } from "@/lib/stories/keepReading";
+import { nuggetHoldMs } from "@/lib/nuggetPacing";
+import { AppleMusic } from "@/lib/native/appleMusic";
 import { skipAppleNext } from "@/lib/native/skipAppleNext";
 import { useLasting } from "@/hooks/useLasting";
 import StoryResearchStatus from "@/components/StoryResearchStatus";
@@ -10,7 +15,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { ArrowLeft, Smartphone } from "lucide-react";
 // mock/tracks kept as reference — no longer imported for runtime use
 import { useThemeSync } from "@/hooks/useThemeSync";
-import { QRCode } from "react-qrcode-logo";
+import { QRCodeSVG } from "qrcode.react";
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import MusicNerdLogo from "@/components/MusicNerdLogo";
@@ -24,15 +29,19 @@ import PlaybackBar from "@/components/PlaybackBar";
 import { useIsMobile } from "@/hooks/use-mobile";
 const ImmersiveNuggetView = lazy(() => import("@/components/immersive/ImmersiveNuggetView"));
 import ErrorBoundary from "@/components/ErrorBoundary";
+import { storyLink } from "@/lib/stories/storyLink";
+import { setCurrentCard } from "@/lib/stories/currentCard";
+import { useListenHistory } from "@/hooks/useListenHistory";
 import { isPlayingRecording } from "@/lib/stories/isPlayingRecording";
 import { usePlaybackFollow } from "@/hooks/usePlaybackFollow";
 import { usePlaybackStories } from "@/hooks/usePlaybackStories";
 import { useStoriesEnvironment } from "@/hooks/useStoriesEnvironment";
 import { isSafeUrl } from "@/lib/urlSafety";
-import { STAGING_STORIES } from "@/lib/stories/reader";
+import { SHARED_STORIES, STAGING_STORIES } from "@/lib/stories/reader";
 import { listenMetadata } from "@/lib/stories/listenMetadata";
 import { useAINuggets } from "@/hooks/useAINuggets";
-import { getSeedCompanion, getDemoTrackById, getDemoTrackUri } from "@/data/seedNuggets";
+import { getSeedCompanion, getDemoTrackById } from "@/data/seedNuggets";
+import { demoRecording } from "@/data/demoRecording";
 import { useSpotifyToken } from "@/hooks/useSpotifyToken";
 import { usePlayer } from "@/contexts/PlayerContext";
 import { useUserProfile } from "@/hooks/useMusicNerdState";
@@ -58,18 +67,13 @@ export default function Listen() {
 
   // ── Track parsing — demo IDs or real::<artist>::<title>::<album>::<uri> ──
   const realTrackMeta = useMemo(() => {
-    // Demo track lookup (e.g. "demo-weird-fishes"). Pick the URI for the
-    // user's active service so Apple Music users get apple:song:X instead
-    // of the Spotify default URI.
     const demo = rawTrackId ? getDemoTrackById(rawTrackId) : null;
-    if (demo) return {
-      artist: demo.artist,
-      title: demo.title,
-      album: demo.album,
-      trackUri: getDemoTrackUri(demo, profile?.streamingService),
-    };
+    if (demo) {
+      const { uri, ...recording } = demoRecording(demo, profile?.streamingService);
+      return { ...recording, trackUri: uri };
+    }
 
-    if (STAGING_STORIES) return listenMetadata(rawTrackId);
+    if (SHARED_STORIES) return listenMetadata(rawTrackId);
     if (!rawTrackId?.startsWith("real%3A%3A") && !rawTrackId?.startsWith("real::")) return null;
     const decoded = decodeURIComponent(rawTrackId);
     const parts = decoded.split("::");
@@ -135,7 +139,7 @@ export default function Listen() {
       title: realTrackMeta.title,
       artist: realTrackMeta.artist,
       collaborators,
-      artistId: STAGING_STORIES ? routeCredits.getAll("artistId").join(",") : routeCredits.get("artistId") || "",
+      artistId: SHARED_STORIES ? routeCredits.getAll("artistId").join(",") : routeCredits.get("artistId") || "",
       albumId: "",
       album: realTrackMeta.album,
       durationSec: 300,
@@ -237,7 +241,7 @@ export default function Listen() {
   const [shuffleOn, setShuffleOn] = useState(false); // kept for PlaybackBar UI only
   const isMobile = useIsMobile();
   const [regenerateKey, setRegenerateKey] = useState(0);
-  const [skipLoading, setSkipLoading] = useState(false);
+  const skipRequest = useRef(0);
 
 
   // Push current track to global history (persists across Listen re-mounts)
@@ -279,15 +283,13 @@ export default function Listen() {
   }, [trackId, track, player]);
 
   // For real tracks: next is always available (we fetch on demand), prev uses global history
-  const hasPrev = !!player.prevTrackRoute;
-  const hasNext = true;
+  const hasPrev = !player.isExternalListenMode && (player.albumPrevious || !!player.prevTrackRoute);
+  const hasNext = !player.isExternalListenMode;
 
   // Suppress external track detection during our own navigation (track end, next/prev)
   const isNavigatingRef = useRef(false);
-  const mountedRef = useRef(true);
-  useEffect(() => { return () => { mountedRef.current = false; }; }, []);
+  useEffect(() => () => { ++skipRequest.current; }, [location.key]);
   const lastLoadedTrackRef = useRef<string | null>(null);
-  const prevRawTrackIdRef = useRef<string | undefined>(rawTrackId);
   // Timestamp of last track load — suppresses false external detection during the
   // brief window where the SDK still reports the OLD track after loadTrack is called.
   const trackLoadTimestampRef = useRef(0);
@@ -298,10 +300,6 @@ export default function Listen() {
   // the PlayerContext autoplay, causing the old track to briefly resume via
   // the Listen.tsx play() effect before the API call loaded the new one.
   useEffect(() => {
-    const isTrackSwitch = prevRawTrackIdRef.current !== undefined &&
-      prevRawTrackIdRef.current !== rawTrackId;
-    prevRawTrackIdRef.current = rawTrackId;
-
     isNavigatingRef.current = false;
     lastLoadedTrackRef.current = null;
     trackLoadTimestampRef.current = Date.now();
@@ -311,16 +309,12 @@ export default function Listen() {
     setDeepDiveNugget(null);
     setMediaOverlay(null);
     setReadingOverlay(null);
-
-    if (isTrackSwitch) {
-      if (isExternalListenMode) setExternalListenMode(false);
-    }
   }, [rawTrackId]);
 
   const navigateToRelated = useCallback(async () => {
     if (!track) return;
     isNavigatingRef.current = true;
-    setSkipLoading(true);
+    const request = ++skipRequest.current;
 
     const enc = encodeURIComponent;
     try {
@@ -333,7 +327,8 @@ export default function Listen() {
         isInSessionHistory: player.isInSessionHistory,
         invoke: supabase.functions.invoke.bind(supabase.functions),
       });
-      if (pick && mountedRef.current) {
+      if (request !== skipRequest.current) return;
+      if (pick) {
         player.addToSessionHistory(pick.artist, pick.title);
         navigate(`/listen/real::${enc(pick.artist)}::${enc(pick.title)}::${enc(pick.album)}::${enc(pick.uri)}`);
       } else if (!pick) {
@@ -342,116 +337,59 @@ export default function Listen() {
     } catch (err) {
       console.warn("[Listen] Skip next failed:", err);
     } finally {
-      isNavigatingRef.current = false;
-      setSkipLoading(false);
+      if (request === skipRequest.current) isNavigatingRef.current = false;
     }
   }, [track, trackUri, navigate, player, profile, isAppleMusicUser]);
 
-  const handlePrev = useCallback(() => {
-    const prev = player.popTrackHistory();
-    if (!prev) {
-      // The first song has no previous route. Don't leave external skips
-      // locked out forever after a tap on Previous.
-      if (isNativeApp()) player.seek(0);
-      return;
-    }
-    isNavigatingRef.current = true;
-    navigate(prev);
-  }, [navigate, player]);
-
   const nativeUriRef = useRef<string | undefined>(undefined);
   nativeUriRef.current = player.spotifyStateTrack?.spotifyUri;
-  const handleNext = useCallback(() => {
-    // The iPhone's Apple Music player has the next song queued; this page follows it there.
-    if (isNativeApp() && isAppleMusicUser) {
-      skipAppleNext(() => nativeUriRef.current, () => { isNavigatingRef.current = true; navigateToRelated(); });
+  const cancelSkip = useRef<() => void>();
+  useEffect(() => () => cancelSkip.current?.(), [trackUri, isAppleMusicUser]);
+
+  const handlePrev = useCallback(() => {
+    cancelSkip.current?.();
+    if (isNativeApp()) {
+      const remote = isAppleMusicUser ? AppleMusic : SpotifyRemote;
+      void remote.skipPrevious().catch(() => {});
       return;
     }
+    if (player.stepAlbum(-1, realTrackMeta?.trackUri || trackUri)) return;
+    const prev = player.popTrackHistory();
+    if (!prev) return;
     isNavigatingRef.current = true;
-    navigateToRelated();
-  }, [navigateToRelated, isAppleMusicUser]);
+    navigate(prev);
+  }, [navigate, player, isAppleMusicUser, realTrackMeta?.trackUri, trackUri]);
+
+  const handleNext = useCallback(() => {
+    const pick = () => { isNavigatingRef.current = true; navigateToRelated(); };
+    if (!isNativeApp()) {
+      if (!player.stepAlbum(1, realTrackMeta?.trackUri || trackUri)) pick();
+      return;
+    }
+    cancelSkip.current?.();
+    if (isAppleMusicUser) cancelSkip.current = skipAppleNext(() => nativeUriRef.current, pick);
+    else void SpotifyRemote.skipNext().catch(() => {});
+  }, [navigateToRelated, isAppleMusicUser, player.stepAlbum, realTrackMeta?.trackUri, trackUri]);
 
   const handleTrackEnd = useCallback(() => {
     if (!STAGING_STORIES && track) player.markTrackCompleted(`${track.artist}::${track.title}`);
+    if (player.stepAlbum(1, trackUri)) return;
     isNavigatingRef.current = true;
     navigateToRelated();
-  }, [navigateToRelated, track, player]);
+  }, [navigateToRelated, track, player, trackUri]);
 
   const {
-    isPlaying, currentTime, duration: playerDuration, activePlayer,
-    isExternalListenMode, setExternalListenMode, externalPlayback, spotifyStateTrack,
+    isPlaying, activePlayer,
+    isExternalListenMode, externalPlayback, spotifyStateTrack,
   } = player;
+  const uri = realTrackMeta?.trackUri || trackUri;
+  // The previous phone clock can keep ticking during a new selection.
+  const pendingSelection = isNativeApp() && spotifyStateTrack?.spotifyUri !== uri;
+  const waitingForSpotify = pendingSelection && uri?.startsWith("spotify:track:");
+  const retrySpotify = waitingForSpotify && player.spotifyRetryUri === uri;
+  const currentTime = pendingSelection ? 0 : player.currentTime;
+  const playerDuration = pendingSelection ? 0 : player.duration;
   const realDuration = playerDuration > 0 ? playerDuration : (track?.durationSec || 300);
-
-  // 5-second listen threshold — counts as a "listen" for DB progression only.
-  // Does NOT mark track as completed — that only happens on actual track end
-  // (handleTrackEnd). Otherwise, navigating Browse → Listen mid-track would
-  // incorrectly bump regenerateKey and trigger fresh generation.
-  const listenThresholdMetRef = useRef(false);
-  useEffect(() => {
-    listenThresholdMetRef.current = false;
-  }, [trackId]);
-
-  useEffect(() => {
-    if (STAGING_STORIES || !track || !isPlaying || currentTime < 5 || listenThresholdMetRef.current) return;
-    listenThresholdMetRef.current = true;
-
-    // Capture trackId at threshold time so we can verify the track
-    // hasn't changed by the time async DB writes complete. trackId is
-    // derived from the route param (stable within a single track load).
-    // Because Listen stays mounted across track changes (stable route key
-    // in App.tsx), trackId updates via re-render — the closure comparison
-    // reliably detects skips between awaits.
-    const thresholdTrackId = trackId;
-
-    (async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      const userId = session?.user?.id ?? localStorage.getItem("musicnerd_anon_id") ?? (() => {
-        const id = crypto.randomUUID();
-        localStorage.setItem("musicnerd_anon_id", id);
-        return id;
-      })();
-      // Bail if user already skipped to a different track
-      if (thresholdTrackId !== trackId) return;
-      const trackKey = `${track.artist}::${track.title}`;
-      const { data: historyRow } = await supabase
-        .from("nugget_history")
-        .select("listen_count, previous_nuggets")
-        .eq("track_key", trackKey)
-        .eq("user_id", userId)
-        .maybeSingle();
-      if (thresholdTrackId !== trackId) return;
-      if (historyRow) {
-        await supabase
-          .from("nugget_history")
-          .update({
-            listen_count: (historyRow.listen_count || 1) + 1,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("track_key", trackKey)
-          .eq("user_id", userId);
-      } else {
-        const { error: insertErr } = await supabase
-          .from("nugget_history")
-          .insert({
-            track_key: trackKey,
-            user_id: userId,
-            listen_count: 2,
-            previous_nuggets: [],
-          });
-        if (insertErr?.code === "23505") {
-          await supabase
-            .from("nugget_history")
-            .update({
-              listen_count: 2,
-              updated_at: new Date().toISOString(),
-            })
-            .eq("track_key", trackKey)
-            .eq("user_id", userId);
-        }
-      }
-    })();
-  }, [track, isPlaying, currentTime, player, trackId]);
 
   // Use Spotify SDK album art when available. Pete 2026-05-08: cover
   // art was showing the PREVIOUS song's album art (Aaron Doh's "Love
@@ -464,8 +402,8 @@ export default function Listen() {
   // route says, trust the SDK's albumArtUrl (it matches what's
   // actually playing).
   const effectiveCoverArt = useMemo(() => {
-    if (isNativeApp() && spotifyStateTrack?.albumArtUrl && spotifyStateTrack.spotifyUri === trackUri) {
-      return spotifyStateTrack.albumArtUrl;
+    if (isNativeApp()) {
+      return (!pendingSelection && spotifyStateTrack?.albumArtUrl) || track?.coverArtUrl || "";
     }
     if (!spotifyStateTrack?.albumArtUrl) {
       return track?.coverArtUrl || "";
@@ -489,7 +427,7 @@ export default function Listen() {
       return spotifyStateTrack.albumArtUrl;
     }
     return track?.coverArtUrl || "";
-  }, [spotifyStateTrack?.albumArtUrl, spotifyStateTrack?.spotifyUri, spotifyStateTrack?.title, trackUri, track?.coverArtUrl, track?.title]);
+  }, [pendingSelection, spotifyStateTrack?.albumArtUrl, spotifyStateTrack?.spotifyUri, spotifyStateTrack?.title, trackUri, track?.coverArtUrl, track?.title]);
 
   // Register track-end handler on the global player
   useEffect(() => {
@@ -497,12 +435,14 @@ export default function Listen() {
     return () => player.setOnEnded(null);
   }, [handleTrackEnd]);
 
-  // Reset external listen mode when leaving the Listen page
+  // A new report from another device moves the reading view. Only
+  // "Play here instead" or an explicit pick should start this player.
   useEffect(() => {
-    return () => setExternalListenMode(false);
-  }, [setExternalListenMode]);
-
-  const uri = realTrackMeta?.trackUri || trackUri;
+    if (isExternalListenMode && externalPlayback?.spotifyUri &&
+        externalPlayback.spotifyUri !== uri) {
+      navigate(reportedRoute(externalPlayback), { replace: true, state: { followSpotify: true } });
+    }
+  }, [isExternalListenMode, externalPlayback, uri, navigate]);
   const playbackConflict = usePlaybackFollow({
     route: uri, loaded: player.currentTrackUri,
     reported: isExternalListenMode ? undefined : spotifyStateTrack,
@@ -514,31 +454,33 @@ export default function Listen() {
 
   // The music app reports no song for a moment whenever one song gives way to another. Only a
   // silence that lasts is "nothing is playing": the waiting screen must not flash between songs.
-  const silent = STAGING_STORIES && isNativeApp() && !isExternalListenMode && spotifyStateTrack === null;
-  const waitingForSong = useLasting(silent, 4000);
+  const silent = SHARED_STORIES && isNativeApp() && !isExternalListenMode && spotifyStateTrack === null;
+  const noQueue = useLasting(silent, 4000);
+  const waitingForSong = (noQueue && !retrySpotify) || (SHARED_STORIES && !isExternalListenMode && player.unavailableItem && spotifyStateTrack === null)
+    || (isExternalListenMode && !externalPlayback);
 
   // Set track metadata on the global player
   useEffect(() => {
-    if (waitingForSong) {
+    if (waitingForSong || isExternalListenMode) {
       player.setCurrentTrack(null);
       return;
     }
     if (!track) return;
     player.setCurrentTrack({
-      trackId,
+      trackId, route: listenHistoryRoute(location.pathname, location.search, urlArt),
       title: track.title,
       artist: track.artist,
       coverArtUrl: effectiveCoverArt,
       album: track.album,
       trackUri: trackUri || undefined,
     });
-  }, [track?.title, track?.artist, trackId, trackUri, effectiveCoverArt, waitingForSong]);
+  }, [track?.title, track?.artist, trackId, trackUri, effectiveCoverArt, waitingForSong, isExternalListenMode, location.pathname, location.search, urlArt]);
 
   // Load track into global player when sources resolve
   // Skip if the same track is already playing (e.g. returning from Browse via mini-player)
   useEffect(() => {
     if (isExternalListenMode) return;
-    if (!trackUri) return;
+    if (!trackUri || realTrackMeta?.trackUri && realTrackMeta.trackUri !== trackUri) return;
     if (player.currentTrackUri === trackUri) return;
     if (lastLoadedTrackRef.current === trackUri) return;
     lastLoadedTrackRef.current = trackUri;
@@ -551,7 +493,7 @@ export default function Listen() {
     }
 
     player.loadTrack({ trackUri });
-  }, [trackUri, isExternalListenMode]);
+  }, [trackUri, isExternalListenMode, realTrackMeta?.trackUri]);
 
   // A song picked from search plays, even when it is the current song and paused.
   // Opening the story from the floating player leaves the pause as it is.
@@ -592,19 +534,19 @@ export default function Listen() {
   const artistUri = activeCredit?.artistUri || remoteArtist;
   const syncConflict = isExternalListenMode
     ? !activeCredit?.spotifyUri || activeCredit.spotifyUri !== uri
-    : playbackConflict;
+    : playbackConflict || (pendingSelection && !!uri?.startsWith("spotify:track:"));
   const storiesEnvironment = useStoriesEnvironment();
-  const published = usePlaybackStories(trackId, STAGING_STORIES && track && uri && !syncConflict ? {
+  const progressing = isExternalListenMode ? !!externalPlayback?.isPlaying : isPlaying;
+  const confirmed = isPlayingRecording(uri, activeCredit?.spotifyUri, progressing, currentTime);
+  useListenHistory(trackId, track, SHARED_STORIES ? !syncConflict && confirmed : progressing, currentTime);
+  const published = usePlaybackStories(trackId, SHARED_STORIES && track && uri && !syncConflict ? {
     uri, artist: track.artist, title: track.title, album: track.album, artistId: track.artistId,
     spotifyCredit: uri.startsWith("spotify:track:") && activeCredit?.spotifyUri === uri && artistUri?.startsWith("spotify:artist:") ? {
       id: artistUri.slice("spotify:artist:".length), name: activeCredit.artist, primaryOnly: !!remoteArtist,
       title: activeCredit.title, album: activeCredit.album,
+      albumUri: remoteArtist ? spotifyStateTrack?.spotifyAlbumUri : undefined,
     } : undefined,
-  } : null, getValidToken, isPlayingRecording(
-    uri, activeCredit?.spotifyUri,
-    isExternalListenMode ? !!externalPlayback?.isPlaying : isPlaying,
-    isExternalListenMode ? (externalPlayback?.progressMs ?? 0) / 1000 : currentTime,
-  ));
+  } : null, getValidToken, confirmed);
   const legacy = useAINuggets(
     trackId,
     track?.artist || "",
@@ -622,7 +564,7 @@ export default function Listen() {
   );
 
   const { nuggets: aiNuggets, sources: aiSources, loading: aiLoading, error: aiError, listenCount,
-    artistSummary, fromCache: aiFromCache, waveLoading } = STAGING_STORIES ? published : legacy;
+    artistSummary, fromCache: aiFromCache, waveLoading } = SHARED_STORIES ? published : legacy;
 
   // Log AI nugget errors for debugging
   useEffect(() => {
@@ -643,15 +585,15 @@ export default function Listen() {
   const getCompanionShortId = player.getCompanionShortId;
   // Restoring an existing QR link must not depend on whether an upload is due.
   useEffect(() => {
-    if (STAGING_STORIES || !companionTrackKey) return;
+    if (SHARED_STORIES || !companionTrackKey) return;
     const cachedSid = getCompanionShortId(companionTrackKey);
     if (cachedSid) {
       setShortId(cachedSid);
     }
   }, [rawTrackId, regenerateKey, companionTrackKey, getCompanionShortId]);
 
-  const companionUploadKey = !STAGING_STORIES && track ? JSON.stringify([rawTrackId, tier, listenCount]) : "";
-  const companionSnapshot = !STAGING_STORIES && aiNuggets.length ? JSON.stringify([aiNuggets, [...aiSources]]) : "";
+  const companionUploadKey = !SHARED_STORIES && track ? JSON.stringify([rawTrackId, tier, listenCount]) : "";
+  const companionSnapshot = !SHARED_STORIES && aiNuggets.length ? JSON.stringify([aiNuggets, [...aiSources]]) : "";
   const companionReady = useCompanionUpload(companionUploadKey, companionSnapshot, aiLoading || waveLoading, async (isCurrent, signal) => {
     if (!track) return;
     const trackKey = `${track.artist}::${track.title}`;
@@ -661,12 +603,13 @@ export default function Listen() {
     // DB writes from the client are blocked by RLS (service_role only).
     const seedCompanion = await getSeedCompanion(track.artist, track.title, tier);
 
-    let prebuiltNuggets: any[];
+    let prebuiltNuggets: ReturnType<typeof player.getCompanionNuggets>;
     if (seedCompanion) {
       // Demo tracks: use seed companion data, filter by listen depth
-      const filteredNuggets = seedCompanion.nuggets.filter(
-        (n) => n.listenUnlockLevel <= listenCount
-      );
+      const filteredNuggets = seedCompanion.nuggets.flatMap(n =>
+        n.listenUnlockLevel <= listenCount && n.sourceUrl
+          ? [{ ...n, sourceUrl: n.sourceUrl, sourceName: n.sourceName || new URL(n.sourceUrl).hostname }]
+          : []);
       player.appendCompanionNuggets(trackKey, filteredNuggets);
       prebuiltNuggets = player.getCompanionNuggets(trackKey);
       console.log("[SeedCompanion] Sending", prebuiltNuggets.length, "accumulated nuggets for", trackKey);
@@ -787,7 +730,14 @@ export default function Listen() {
   }, [trackNuggets]);
 
   const [animStyle, setAnimStyle] = useState<AnimationStyle>("A");
-  const [activeNugget, setActiveNugget] = useState<Nugget | null>(null);
+  const [selected, setActiveNugget] = useState<Nugget | null>(null);
+  const activeNugget = SHARED_STORIES
+    ? trackNuggets.find(card => card.id === selected?.id && card.trackId === selected.trackId) ?? null : selected;
+  useEffect(() => {
+    if (!SHARED_STORIES || isMobile) return;
+    setCurrentCard(activeNugget?.sourceId);
+    return () => setCurrentCard(undefined);
+  }, [activeNugget?.sourceId, isMobile]);
   const [nuggetQueue, setNuggetQueue] = useState<Nugget[]>([]);
   const [shownNuggetIds, setShownNuggetIds] = useState<Set<string>>(new Set());
   const [dismissedNuggets, setDismissedNuggets] = useState<Map<string, Nugget>>(new Map());
@@ -795,6 +745,13 @@ export default function Listen() {
   const [mediaOverlay, setMediaOverlay] = useState<Source | null>(null);
   const [readingOverlay, setReadingOverlay] = useState<Source | null>(null);
   const [deepDiveNugget, setDeepDiveNugget] = useState<Nugget | null>(null);
+  const holdUntil = useRef(0);
+  const holdText = activeNugget?.headline || activeNugget?.text;
+  useEffect(() => {
+    if (SHARED_STORIES && holdText) {
+      holdUntil.current = Date.now() + nuggetHoldMs(holdText);
+    }
+  }, [activeNugget?.id, holdText, deepDiveNugget?.id]);
   const [devOpen, setDevOpen] = useState(false);
   const [nerdActive, setNerdActive] = useState(true);
   const [liked, setLiked] = useState<boolean | null>(null);
@@ -940,18 +897,26 @@ export default function Listen() {
   const handleBarAction = useCallback((index: number) => {
     switch (index) {
       case 0: setLiked((v) => v === false ? null : false); break;
-      case 1: handlePrev(); break;
+      case 1: if (hasPrev) handlePrev(); break;
       case 2: toggle(); break;
-      case 3: handleNext(); break;
+      case 3: if (hasNext) handleNext(); break;
       case 4: setLiked((v) => v === true ? null : true); break;
       case 5: setShuffleOn((v) => !v); break;
     }
-  }, [handlePrev, handleNext, toggle]);
+  }, [handlePrev, handleNext, toggle, hasPrev, hasNext]);
+
+  const companionPath = SHARED_STORIES
+    ? !STAGING_STORIES && !isMobile && activeNugget ? storyLink(aiSources.get(activeNugget.sourceId)) : undefined
+    : companionReady && shortId ? "/c/" + shortId + "?listen=" + listenCount : undefined;
+  const openCompanion = useCallback(() => {
+    if (companionPath) window.open(companionPath, "_blank", "noopener,noreferrer");
+  }, [companionPath]);
 
   const handleTopAction = useCallback((index: number) => {
     if (index === 0) navigate("/browse");
+    else if (companionPath) openCompanion();
     else setNerdActive((v) => !v);
-  }, [navigate]);
+  }, [navigate, companionPath, openCompanion]);
 
   // Zone ordering for Up/Down navigation
   const getZonesInOrder = useCallback((): FocusZone[] => {
@@ -965,11 +930,11 @@ export default function Listen() {
   // on every state change (15+ deps previously caused constant re-attach).
   const keyStateRef = useRef({
     focusZone, barFocusIndex, topFocusIndex, activeNugget,
-    deepDiveNugget, mediaOverlay, readingOverlay, isExternalListenMode,
+    deepDiveNugget, mediaOverlay, readingOverlay,
   });
   keyStateRef.current = {
     focusZone, barFocusIndex, topFocusIndex, activeNugget,
-    deepDiveNugget, mediaOverlay, readingOverlay, isExternalListenMode,
+    deepDiveNugget, mediaOverlay, readingOverlay,
   };
   const keyHandlersRef = useRef({
     showBar, toggle, clearDwell, getZonesInOrder,
@@ -1045,12 +1010,7 @@ export default function Listen() {
       } else if (e.key === " ") {
         e.preventDefault();
         h.showBar();
-        if (s.isExternalListenMode) {
-          setExternalListenMode(false);
-          lastLoadedTrackRef.current = null;
-        } else {
-          h.toggle();
-        }
+        h.toggle();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1123,10 +1083,16 @@ export default function Listen() {
   }, [trackUri, isExternalListenMode, play, wasTrackAlreadyLoadedAtMount]);
 
   useEffect(() => {
-    if (STAGING_STORIES) {
-      setDeepDiveNugget(null);
+    if (SHARED_STORIES) {
+      const kept = keepReading(trackNuggets, selected, deepDiveNugget, shownNuggetIds);
+      setDeepDiveNugget(kept?.detail ?? null);
       setMediaOverlay(null);
       setReadingOverlay(null);
+      if (kept) {
+        setShownNuggetIds(kept.seen);
+        setDismissedNuggets(kept.past);
+        return;
+      }
     } else if (!trackNuggets.length) return;
     setReopenedNuggetId(null);
 
@@ -1221,6 +1187,7 @@ export default function Listen() {
   useEffect(() => {
     if (!nerdActive) return;
     if (trackNuggets.length === 0) return;
+    if (SHARED_STORIES && activeNugget && (deepDiveNugget || Date.now() < holdUntil.current)) return;
 
     // First nugget — always trigger immediately if not yet shown.
     const first = trackNuggets[0];
@@ -1234,12 +1201,8 @@ export default function Listen() {
       return; // give state a tick before evaluating subsequent nuggets
     }
 
-    // Subsequent nuggets — wait for playback to cross each timestamp
-    // (cached tracks) or arrive from SSE (fresh tracks). The
-    // `!isPlaying && aiFromCache` guard keeps cached-track unlock
-    // tied to actual playback so a paused track doesn't dump the
-    // whole rail at once.
-    if (!isPlaying && aiFromCache) return;
+    // Cached stories pace with the actual device, including external Spotify.
+    if (!progressing && aiFromCache) return;
     const shouldTrigger = (n: typeof trackNuggets[0]) =>
       !aiFromCache || currentTime >= n.timestampSec;
     // Collect every newly-eligible nugget for this tick first, then
@@ -1256,6 +1219,7 @@ export default function Listen() {
       if (shownNuggetIds.has(n.id)) continue;
       if (!shouldTrigger(n)) continue;
       newlyEligible.push(n);
+      if (SHARED_STORIES) break;
     }
     if (newlyEligible.length === 0) return;
     const finalActive = newlyEligible[newlyEligible.length - 1];
@@ -1275,7 +1239,7 @@ export default function Listen() {
       for (const n of newlyEligible) next.add(n.id);
       return next;
     });
-  }, [currentTime, isPlaying, nerdActive, trackNuggets, activeNugget, shownNuggetIds, reopenedNuggetId, aiFromCache]);
+  }, [currentTime, progressing, nerdActive, trackNuggets, activeNugget, shownNuggetIds, reopenedNuggetId, aiFromCache, deepDiveNugget]);
 
 
   const getSource = useCallback((sourceId: string): Source | undefined => {
@@ -1286,7 +1250,7 @@ export default function Listen() {
     (nugget: Nugget) => {
       const source = getSource(nugget.sourceId);
       if (!source) return;
-      if (STAGING_STORIES) {
+      if (SHARED_STORIES) {
         if (isSafeUrl(source.url)) window.open(source.url, "_blank", "noopener,noreferrer");
         return;
       }
@@ -1328,7 +1292,7 @@ export default function Listen() {
 
   const activeNuggetPct = activeNugget
     ? nuggetPositionMap.get(activeNugget.id)
-      ?? (STAGING_STORIES ? null : (activeNugget.timestampSec / (realDuration || 300)) * 100)
+      ?? (SHARED_STORIES ? null : (activeNugget.timestampSec / (realDuration || 300)) * 100)
     : null;
 
   // Dismissed markers array for PlaybackBar
@@ -1373,7 +1337,9 @@ export default function Listen() {
     );
   }
 
-  const status = STAGING_STORIES ? published.status : undefined;
+  const status = waitingForSpotify
+    ? retrySpotify ? "Spotify didn’t connect. Tap Play to retry." : "Connecting to Spotify"
+    : SHARED_STORIES ? published.status : undefined;
   const effectiveDuration = realDuration > 0 ? realDuration : track.durationSec;
   const progress = (currentTime / effectiveDuration) * 100;
 
@@ -1429,29 +1395,25 @@ export default function Listen() {
               animate={{ opacity: 1 }}
               className="absolute left-1/2 -translate-x-1/2 top-14 text-xs text-muted-foreground"
             >
-              {topFocusIndex === 0 ? "Back" : STAGING_STORIES ? "Toggle stories" : "Open Companion"}
+              {topFocusIndex === 0 ? "Back" : companionPath ? "Open Companion" : "Toggle stories"}
             </motion.p>
           )}
           <div className="flex flex-col items-center gap-1.5">
-            {!STAGING_STORIES && (
+            {!SHARED_STORIES && (
               <MusicNerdLoadingOrchestrator
                 aiLoading={aiLoading}
                 waveLoading={waveLoading}
                 aiError={aiError}
                 hasNuggets={nuggetOnScreen}
-                shortId={companionReady ? shortId : null}
+                shortId={companionPath ?? null}
                 trackId={trackId}
                 listenCount={listenCount}
                 focusZone={focusZone}
                 topFocusIndex={topFocusIndex}
-                onCompanionClick={() => {
-                  if (companionReady && shortId) {
-                    window.open(`${window.location.origin}/c/${shortId}?listen=${listenCount}`, "_blank");
-                  }
-                }}
+                onCompanionClick={openCompanion}
               />
             )}
-            {!STAGING_STORIES && !isMobile && (
+            {!SHARED_STORIES && !isMobile && (
               <button
                 onClick={() => setDevOpen((o) => !o)}
                 className="rounded-md bg-foreground/5 px-2.5 py-0.5 text-[10px] text-muted-foreground/50 hover:bg-foreground/10 hover:text-muted-foreground transition-colors"
@@ -1501,7 +1463,7 @@ export default function Listen() {
             refresh-failure event. */}
 
         {/* External listen mode banner */}
-        {isExternalListenMode && externalPlayback && (
+        {!isMobile && isExternalListenMode && externalPlayback && (
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1512,16 +1474,7 @@ export default function Listen() {
               <p className="text-sm text-foreground/70 flex-1">
                 Playing on <span className="font-semibold text-foreground/90">{externalPlayback.deviceName}</span>
               </p>
-              <button
-                onClick={() => {
-                  setExternalListenMode(false);
-                  lastLoadedTrackRef.current = null;
-                  // loadTrack + play will trigger from the effects
-                }}
-                className="px-3 py-1 rounded-full text-xs font-semibold bg-primary/20 text-primary hover:bg-primary/30 transition-colors"
-              >
-                Play here instead
-              </button>
+              <PlayHereButton onClick={toggle} />
             </div>
           </motion.div>
         )}
@@ -1566,7 +1519,7 @@ export default function Listen() {
             → full controls). */}
         <div
           className="fixed left-0 right-0 z-30 pointer-events-none transition-[bottom] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]"
-          style={{ bottom: barVisible ? 240 : STAGING_STORIES ? 160 : 90 }}
+          style={{ bottom: barVisible ? 240 : SHARED_STORIES ? 160 : 90 }}
         >
           {/* Layout wrapper matching progress bar track horizontal bounds */}
           <div className="px-4 md:px-10">
@@ -1574,7 +1527,7 @@ export default function Listen() {
               <div className="w-14 shrink-0" />
               <div className="relative flex-1">
                 <AnimatePresence mode="wait">
-                  {(!STAGING_STORIES || !isMobile) && activeNugget && activeNuggetPct != null && (
+                  {(!SHARED_STORIES || !isMobile) && activeNugget && activeNuggetPct != null && (
                     <motion.div
                       key={activeNugget.id}
                       initial={reopenedNuggetId === activeNugget.id
@@ -1646,7 +1599,7 @@ export default function Listen() {
         </div>
 
         {/* The immersive view has its own accessible controls on mobile. */}
-        {(!STAGING_STORIES || !isMobile) && <PlaybackBar
+        {(!SHARED_STORIES || !isMobile) && <PlaybackBar
           isPlaying={isPlaying}
           fadingIn={fadingIn}
           progress={progress}
@@ -1659,16 +1612,9 @@ export default function Listen() {
           shuffle={shuffleOn}
           nuggetMarkers={trackNuggets.map((n) => ({ id: n.id, pct: (n.timestampSec / effectiveDuration) * 100 }))}
           focusedIndex={focusZone === 'bar' ? barFocusIndex : null}
-          onToggle={() => {
-            showBar();
-            if (isExternalListenMode) {
-              setExternalListenMode(false);
-              lastLoadedTrackRef.current = null;
-              return;
-            }
-            toggle();
-          }}
-          onSeek={(pct) => { showBar(); handleSeek(pct * effectiveDuration); }}
+          onToggle={() => { showBar(); toggle(); }}
+          external={isExternalListenMode}
+          onSeek={(pct) => { if (!isExternalListenMode) { showBar(); handleSeek(pct * effectiveDuration); } }}
           onPrev={handlePrev}
           onNext={handleNext}
           onLike={() => setLiked((v) => v === true ? null : true)}
@@ -1680,28 +1626,19 @@ export default function Listen() {
           dismissedNuggetIds={new Set(dismissedNuggets.keys())}
         />}
 
-        {/* QR Code — only shown once companion content is pre-generated */}
-        {companionReady && shortId && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 0.6, scale: 1 }}
-            className="fixed bottom-6 right-6 z-10 hover:opacity-90 transition-opacity rounded-xl overflow-hidden"
-          >
-            <QRCode
-              value={`${window.location.origin}/c/${shortId}?listen=${listenCount}`}
-              size={100}
-              qrStyle="dots"
-              fgColor="#ffffff"
-              bgColor="transparent"
-              ecLevel="M"
-              quietZone={8}
-            />
-          </motion.div>
+        {companionPath && (
+          <a href={companionPath} target="_blank" rel="noopener noreferrer" aria-label="Open companion"
+            className={`fixed z-20 rounded-xl overflow-hidden tv-focus-visible bg-white ${
+              SHARED_STORIES ? "top-6 right-6" : "bottom-6 right-6"
+            } ${focusZone === "top" && topFocusIndex === 1 ? "tv-focus-glow" : ""}`}>
+            <QRCodeSVG value={window.location.origin + companionPath}
+              size={SHARED_STORIES ? 183 : 116} level="M" marginSize={4} />
+          </a>
         )}
 
         {/* Dev panel */}
         <AnimatePresence>
-          {!STAGING_STORIES && devOpen && (
+          {!SHARED_STORIES && devOpen && (
             <DevPanel
               animStyle={animStyle}
               setAnimStyle={setAnimStyle}
@@ -1750,7 +1687,7 @@ export default function Listen() {
         {/* Overlays (lazy-loaded — only fetched when opened) */}
         <Suspense fallback={null}>
           <AnimatePresence>
-            {mediaOverlay && (!STAGING_STORIES || aiSources.has(mediaOverlay.id)) && (
+            {mediaOverlay && (!SHARED_STORIES || aiSources.has(mediaOverlay.id)) && (
               <MediaOverlay
                 source={mediaOverlay}
                 onClose={() => { setMediaOverlay(null); resumeWithFade(); }}
@@ -1760,7 +1697,7 @@ export default function Listen() {
         </Suspense>
         <Suspense fallback={null}>
           <AnimatePresence>
-            {readingOverlay && (!STAGING_STORIES || aiSources.has(readingOverlay.id)) && (
+            {readingOverlay && (!SHARED_STORIES || aiSources.has(readingOverlay.id)) && (
               <ReadingOverlay
                 source={readingOverlay}
                 onClose={() => setReadingOverlay(null)}
@@ -1770,7 +1707,7 @@ export default function Listen() {
         </Suspense>
         <Suspense fallback={null}>
           <AnimatePresence>
-            {deepDiveNugget && (!STAGING_STORIES || aiSources.has(deepDiveNugget.sourceId)) && (
+            {deepDiveNugget && (!SHARED_STORIES || deepDiveNugget.trackId === trackId && aiSources.has(deepDiveNugget.sourceId)) && (
               <ErrorBoundary fallback={
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
                   <div className="apple-glass rounded-2xl p-6 text-center max-w-sm mx-4">
@@ -1802,7 +1739,7 @@ export default function Listen() {
         {isMobile && track && (
           <Suspense fallback={null}>
             <ImmersiveNuggetView
-              key={STAGING_STORIES ? JSON.stringify([trackId, track.artistId, uri, storiesEnvironment]) : undefined}
+              key={SHARED_STORIES ? JSON.stringify([trackId, track.artistId, uri, storiesEnvironment]) : undefined}
               nuggets={trackNuggetsWithDevInjection}
               sources={aiSources}
               coverArtUrl={effectiveCoverArt}
@@ -1811,9 +1748,11 @@ export default function Listen() {
               onClose={() => navigate("/browse")}
               onPrev={handlePrev}
               onNext={handleNext}
+              pendingSelection={pendingSelection}
+              retryPlayback={retrySpotify ? player.play : undefined}
               spotifyAlbumArt={spotifyStateTrack?.albumArtUrl}
               storiesStatus={status}
-              researching={STAGING_STORIES ? published.researching : aiLoading || waveLoading}
+              researching={SHARED_STORIES ? published.researching : aiLoading || waveLoading}
               // PROTOTYPE: in the iOS shell, nuggets are not tied to points in the
               // song; all unlock on arrival and the pacer shows them by reading time.
               isFresh={!aiFromCache || isNativeApp()}
@@ -1825,23 +1764,19 @@ export default function Listen() {
 
       {/* Orchestrator for immersive mode — fixed top-right so its anchor
           is visible and the morph-fly animation lands correctly */}
-      {!STAGING_STORIES && isMobile && track && (
+      {!SHARED_STORIES && isMobile && track && (
         <div className="fixed top-3 right-3 z-[60]" style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}>
           <MusicNerdLoadingOrchestrator
             aiLoading={aiLoading}
             waveLoading={waveLoading}
             aiError={aiError}
             hasNuggets={nuggetOnScreen}
-            shortId={companionReady ? shortId : null}
+            shortId={companionPath ?? null}
             trackId={trackId}
             listenCount={listenCount}
             focusZone={focusZone}
             topFocusIndex={topFocusIndex}
-            onCompanionClick={() => {
-              if (companionReady && shortId) {
-                window.open(`${window.location.origin}/c/${shortId}?listen=${listenCount}`, "_blank");
-              }
-            }}
+            onCompanionClick={openCompanion}
           />
         </div>
       )}
@@ -1855,4 +1790,3 @@ export default function Listen() {
     </PageTransition>
   );
 }
-

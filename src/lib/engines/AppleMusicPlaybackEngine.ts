@@ -53,6 +53,7 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
 
   // Internal tracking
   private lastUri: string | null = null;
+  private selection = 0;
   private hasPlayed = false;
   private hasAutoPlayed = false;
   private _isPlaying = false;
@@ -240,6 +241,7 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
     // The pre-load stop() below is a state reset for the new track; the
     // hasPlayed && lastUri guard in handlePlaybackState ensures this
     // synchronous stop doesn't trigger a phantom onEnded fire.
+    ++this.selection;
     this.lastUri = trackUri;
     this.hasPlayed = false;
     this.hasAutoPlayed = false;
@@ -287,8 +289,11 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
   }
 
   stop(): void {
-    try { this.music?.stop(); } catch { /* already stopped */ }
+    ++this.selection;
+    this.hasPlayed = false;
     this.lastUri = null;
+    this.stopPolling();
+    try { this.music?.stop(); } catch { /* already stopped */ }
   }
 
   // ── Subscriptions ───────────────────────────────────────────────────
@@ -334,9 +339,11 @@ export class AppleMusicPlaybackEngine implements PlaybackEngine {
     if (this.hasAutoPlayed) return;
     this.hasAutoPlayed = true;
 
+    const selection = this.selection;
     try {
       await this.music.setQueue({ song: catalogId, startPlaying: true });
     } catch (err) {
+      if (this.cancelled || selection !== this.selection || this.lastUri !== uri) return;
       console.error("[AppleMusic] setQueue failed:", err, "URI:", uri);
       this.onErrorCb?.(applePlaybackErrorMessage(err));
       // Un-commit lastUri and reset the autoplay latch so the caller can

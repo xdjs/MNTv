@@ -1,3 +1,4 @@
+import { reportedRoute } from "@/lib/reportedRoute";
 import NativeMiniPlayer from "@/components/native/NativeMiniPlayer";
 import { isNativeApp } from "@/lib/native/spotifyRemote";
 import { useEffect, useCallback } from "react";
@@ -16,7 +17,7 @@ const fmt = (s: number) => {
 export default function NowPlayingBar() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { isPlaying, currentTrack, currentTime, duration, toggle, seek, popTrackHistory, externalPlayback, setExternalListenMode, nowPlayingFocused, nowPlayingFocusIndex, setNowPlayingFocused, setNowPlayingFocusIndex } = usePlayer();
+  const { isPlaying, currentTrack, currentTime, duration, toggle, seek, popTrackHistory, stepAlbum, externalPlayback, nowPlayingFocused, nowPlayingFocusIndex, setNowPlayingFocused, setNowPlayingFocusIndex } = usePlayer();
 
   // Don't show on Listen page (has its own bar), companion pages (phone
   // QR experience), or anywhere in the onboarding / auth funnel. The
@@ -43,25 +44,24 @@ export default function NowPlayingBar() {
 
   const handleExternalClick = () => {
     if (!externalPlayback) return;
-    setExternalListenMode(true);
-    const id = `real::${encodeURIComponent(externalPlayback.artist)}::${encodeURIComponent(externalPlayback.title)}::${encodeURIComponent(externalPlayback.album)}`;
-    navigate(`/listen/${id}`);
+    navigate(reportedRoute(externalPlayback), { state: { followSpotify: true } });
   };
 
   // Build Listen URL with cover art query param so Listen.tsx shows the correct artwork
   const listenUrl = currentTrack
-    ? `/listen/${currentTrack.trackId}?art=${encodeURIComponent(currentTrack.coverArtUrl)}`
+    ? currentTrack.route ?? `/listen/${currentTrack.trackId}?art=${encodeURIComponent(currentTrack.coverArtUrl)}`
     : null;
 
-  const handlePrev = () => {
+  const handlePrev = useCallback(() => {
+    if (stepAlbum(-1)) return;
     const prev = popTrackHistory();
     if (prev) navigate(prev);
     else seek(0);
-  };
+  }, [stepAlbum, popTrackHistory, navigate, seek]);
 
-  const handleNext = () => {
-    if (listenUrl) navigate(listenUrl);
-  };
+  const handleNext = useCallback(() => {
+    if (!stepAlbum(1) && listenUrl) navigate(listenUrl);
+  }, [stepAlbum, listenUrl, navigate]);
 
   const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
     if (duration <= 0) return;
@@ -84,8 +84,8 @@ export default function NowPlayingBar() {
     if (index === 0 && listenUrl) navigate(listenUrl);
     else if (index === 1) handlePrev();
     else if (index === 2) toggle();
-    else if (index === 3 && listenUrl) navigate(listenUrl);
-  }, [listenUrl, navigate, handlePrev, toggle]);
+    else if (index === 3) handleNext();
+  }, [listenUrl, navigate, handlePrev, handleNext, toggle]);
 
   useEffect(() => {
     if (!nowPlayingFocused || !visible) return;
@@ -186,18 +186,21 @@ export default function NowPlayingBar() {
                 {/* Transport controls */}
                 <div className="flex items-center gap-1 shrink-0">
                   <button
+                    aria-label="Previous track"
                     onClick={handlePrev}
                     className={`flex h-9 w-9 items-center justify-center rounded-full text-foreground/70 transition-all hover:text-foreground hover:bg-foreground/10 ${npbFocusClass(1)}`}
                   >
                     <SkipBack size={16} />
                   </button>
                   <button
+                    aria-label={isPlaying ? "Pause" : "Play"}
                     onClick={(e) => { e.stopPropagation(); toggle(); }}
                     className={`flex h-10 w-10 items-center justify-center rounded-full bg-primary/20 text-primary transition-all hover:bg-primary/30 ${npbFocusClass(2)}`}
                   >
                     {isPlaying ? <Pause size={18} /> : <Play size={18} className="ml-0.5" />}
                   </button>
                   <button
+                    aria-label="Next track"
                     onClick={handleNext}
                     className={`flex h-9 w-9 items-center justify-center rounded-full text-foreground/70 transition-all hover:text-foreground hover:bg-foreground/10 ${npbFocusClass(3)}`}
                   >

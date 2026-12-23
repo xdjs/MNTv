@@ -1,3 +1,5 @@
+import { usePublishedBookmarks } from "@/hooks/usePublishedBookmarks";
+import { storyLink } from "@/lib/stories/storyLink";
 import { useCallback, useMemo, useState } from "react";
 import RemoteImage from "@/components/RemoteImage";
 import { Link, useNavigate } from "react-router-dom";
@@ -47,14 +49,13 @@ function sourceUrlOf(bm: Bookmark): string | null {
 
 export default function Profile() {
   const { profile } = useUserProfile();
-  const { bookmarks, withheldCount, loading, signedIn, toggle } = useBookmarks();
+  const { bookmarks: rows, withheldCount: hidden, loading: listing, signedIn, toggle } = useBookmarks();
+  const published = usePublishedBookmarks(rows);
+  const bookmarks = useMemo(() => published ?? [], [published]);
+  const loading = listing || !published;
+  const withheldCount = hidden + rows.length - bookmarks.length;
   const navigate = useNavigate();
-  // Transient per-row UI state for the share button's "Copied!" confirmation.
-  // Keyed by bookmark id.
   const [sharedIds, setSharedIds] = useState<Set<string>>(new Set());
-  // Tapping a saved nugget used to navigate straight to Listen, which
-  // committed the user to playback before they could re-read what they
-  // saved or decide they wanted the artist instead. Now it opens.
   const [openId, setOpenId] = useState<string | null>(null);
   const openBookmark = useMemo(
     () => bookmarks.find((b) => b.id === openId) ?? null,
@@ -63,14 +64,11 @@ export default function Profile() {
   // Validated once rather than on each render branch that needs it.
   const sourceUrl = openBookmark ? sourceUrlOf(openBookmark) : null;
   const closeDetail = useCallback(() => setOpenId(null), []);
-  // Same Escape / focus-trap / focus-restore behaviour as the Browse
-  // expanded card. This dialog was written to match that one visually
-  // and shipped without any of it, so a keyboard user could Tab straight
-  // through the backdrop with no way to dismiss.
   const closeBtnRef = useDialogFocusTrap(closeDetail, !!openBookmark);
 
   async function handleShare(bm: Bookmark) {
-    const url = `${window.location.origin}${listenUrlFor(bm)}`;
+    const origin = window.location.protocol === "capacitor:" ? "https://mntv.musicnerd.net" : window.location.origin;
+    const url = origin + (storyLink(bm.source) ?? listenUrlFor(bm));
     const text = `${bm.headline}\n\n${bm.body}\n\n— ${bm.artist}, ${bm.title}\n${url}`;
     try {
       // Prefer Web Share API on mobile so users can send to Messages / Whatsapp
@@ -162,7 +160,7 @@ export default function Profile() {
           )}
 
           {!loading && signedIn && withheldCount > 0 && (
-            <p className="text-sm text-white/50 mb-6">Some older saved facts are hidden because their sources haven’t been verified. Your saves are kept.</p>
+            <p className="text-sm text-white/50 mb-6">Some saved stories couldn’t be verified. Your saves are kept.</p>
           )}
 
           {!loading && signedIn && bookmarks.length === 0 && (

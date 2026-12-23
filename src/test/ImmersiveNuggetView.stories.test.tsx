@@ -6,7 +6,7 @@ vi.mock("framer-motion", async () =>
   (await import("./helpers/framerMotionMock")).makeFramerMotionMock());
 vi.mock("@/lib/stories/reader", async (original) => ({
   ...(await original<typeof import("@/lib/stories/reader")>()),
-  STAGING_STORIES: true,
+  STAGING_STORIES: true, SHARED_STORIES: true,
 }));
 vi.mock("@/contexts/PlayerContext", () => ({
   usePlayer: () => ({ isPlaying: true, currentTime: 0, duration: 200, toggle: vi.fn(), seek: vi.fn() }),

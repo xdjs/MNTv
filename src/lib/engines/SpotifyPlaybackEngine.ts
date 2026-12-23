@@ -49,6 +49,7 @@ export interface SpotifyStateTrack {
   spotifyUri: string;
   spotifyAlbumUri: string;
   artistUri?: string;
+  artistNames?: string[];
   /** App Remote exposes only the primary credit, even on collaborations. */
   appRemoteArtistUri?: string;
 }
@@ -60,7 +61,7 @@ export interface SpotifyPlaybackEngineOptions {
   /** Called when the SDK is ready with the device ID. */
   onReady?: (deviceId: string) => void;
   /** Called when the SDK reports a new current track (player_state_changed). */
-  onSpotifyStateTrack?: (track: SpotifyStateTrack) => void;
+  onSpotifyStateTrack?: (track: SpotifyStateTrack | null) => void;
   /** Called when another Spotify device takes over playback. */
   onDeviceLost?: () => void;
 }
@@ -76,6 +77,7 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
   // Internal tracking refs
   private pollInterval: number | null = null;
   private lastUri: string | null = null;
+  private selection = 0;
   private hasPlayed = false;
   private hasAutoPlayed = false;
   private _isPlaying = false;  // current playing state (not "has ever played")
@@ -96,7 +98,7 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
   private endListeners: Set<() => void> = new Set();
 
   private getOAuthToken: () => Promise<string | null>;
-  private onSpotifyStateTrackCb?: (track: SpotifyStateTrack) => void;
+  private onSpotifyStateTrackCb?: (track: SpotifyStateTrack | null) => void;
   private onReadyCb?: (deviceId: string) => void;
   private onDeviceLostCb?: () => void;
 
@@ -210,6 +212,7 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
     if (this.lastUri === trackUri) return;
 
     // Reset state
+    ++this.selection;
     this.lastUri = null;
     this.hasPlayed = false;
     this.hasAutoPlayed = false;
@@ -237,9 +240,10 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
     if (this.deviceLost && this._deviceId && this.lastUri) {
       if (this.reTransferring) return;
       this.reTransferring = true;
+      const selection = this.selection;
       try {
         const token = await this.getOAuthToken();
-        if (token) {
+        if (token && selection === this.selection && !this.cancelled) {
           console.log("[Player] Re-transferring playback back to MusicNerd TV device");
           const res = await fetch(
             `https://api.spotify.com/v1/me/player/play?device_id=${this._deviceId}`,
@@ -275,6 +279,7 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
   /** Sync internal tracking to match an externally-changed track.
    *  Unlike loadTrack, this does NOT pause or restart playback. */
   syncUri(trackUri: string): void {
+    ++this.selection;
     this.lastUri = trackUri;
     this.hasPlayed = true;
     this.hasAutoPlayed = true;
@@ -294,9 +299,11 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
   }
 
   stop(): void {
+    ++this.selection;
+    this.lastUri = null;
+    this.hasPlayed = false;
     this.player?.pause();
     this.stopPolling();
-    this.lastUri = null;
   }
 
   // ── Subscriptions ───────────────────────────────────────────────────
@@ -313,13 +320,7 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
 
   // ── Internals ───────────────────────────────────────────────────────
 
-  private emitState(partial: { isPlaying: boolean; currentTime: number; duration?: number }) {
-    // When duration is omitted, subscribers should keep their current value.
-    const state: PlaybackState = {
-      isPlaying: partial.isPlaying,
-      currentTime: partial.currentTime,
-      duration: partial.duration,
-    };
+  private emitState(state: PlaybackState) {
     for (const cb of this.stateListeners) cb(state);
   }
 
@@ -327,9 +328,9 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
     if (this.hasAutoPlayed) return;
     this.hasAutoPlayed = true;
     this.lastUri = uri;
-
+    const selection = this.selection;
     const token = await this.getOAuthToken();
-    if (this.cancelled || !token || !this._deviceId) return;
+    if (this.cancelled || selection !== this.selection || !token || !this._deviceId) return;
 
     const res = await fetch(
       `https://api.spotify.com/v1/me/player/play?device_id=${this._deviceId}`,
@@ -344,7 +345,7 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
     }
   }
 
-  private handleStateChange(state: Spotify.PlaybackState | null): void {
+  private handleStateChange(state: Spotify.WebPlaybackState | null): void {
     if (this.cancelled) return;
 
     if (!state) {
@@ -360,6 +361,15 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
     }
 
     this.deviceLost = false;
+    const ct = state.track_window?.current_track;
+    if (!/^spotify:track:[a-zA-Z0-9]+$/.test(ct?.uri ?? "")) {
+      this.stopPolling();
+      this.hasPlayed = false;
+      this.maxPosition = 0;
+      this.onSpotifyStateTrackCb?.(null);
+      this.emitState({ isPlaying: false, currentTime: 0, duration: 0, unavailableItem: true });
+      return;
+    }
     const currentTime = state.position / 1000;
     const duration = state.duration / 1000;
     const isPlaying = !state.paused;
@@ -377,7 +387,6 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
     }
 
     // Report SDK track info
-    const ct = state.track_window.current_track;
     if (ct?.uri) {
       this.onSpotifyStateTrackCb?.({
         title: ct.name || "",
@@ -385,6 +394,7 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
         album: ct.album?.name || "",
         albumArtUrl: ct.album?.images?.[0]?.url || "",
         spotifyUri: ct.uri,
+        artistNames: ct.artists?.map(a => a.name),
         artistUri: ct.artists?.length === 1 ? ct.artists[0].uri : undefined,
         spotifyAlbumUri: ct.album?.uri || "",
       });
@@ -402,8 +412,9 @@ export class SpotifyPlaybackEngine implements PlaybackEngine {
   private startPolling(): void {
     if (this.pollInterval) return;
     this.pollInterval = window.setInterval(async () => {
+      const selection = this.selection;
       const s = await this.player?.getCurrentState();
-      if (!s) return;
+      if (!s || !this.pollInterval || selection !== this.selection || s.track_window?.current_track?.uri !== this.lastUri) return;
       this.lastPosition = s.position;
       this.emitState({
         isPlaying: !s.paused,

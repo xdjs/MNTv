@@ -2,7 +2,8 @@
 // home and the floating player work the same for Spotify (App Remote) and
 // Apple Music (native MusicKit).
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { SpotifyRemote, configureSpotifyRemote, type RemoteContentSection } from "./spotifyRemote";
+import { watchSpotifyRemote } from "./watchSpotifyRemote";
+import { SpotifyRemote, type RemoteContentSection } from "./spotifyRemote";
 import { AppleMusic, rememberAppleStorefront, type AppleMusicStatus } from "./appleMusic";
 
 import { isNativeSong } from "./isNativeSong";
@@ -44,14 +45,6 @@ export interface NativeMusic {
   next: () => void;
 }
 
-// Spotify's home also carries podcasts, audiobooks, DJ and Wrapped; MNTV
-// only shows music rows.
-const NON_MUSIC = /\b(DJ|Wrapped|audiobooks?|podcasts?|episodes?|shows?)\b|listeners of|iDJ/i;
-const musicOnly = (section: RemoteContentSection): RemoteContentSection => ({
-  ...section,
-  items: section.items.filter((i) => !/^spotify:(show|episode|audiobook|chapter):/.test(i.uri)),
-});
-
 export function useNativeMusic(service: NativeService | null, showRecommendations = false): NativeMusic {
   const [nowPlaying, setNowPlaying] = useState<NowPlaying | null>(null);
   const [sections, setSections] = useState<RemoteContentSection[]>([]);
@@ -88,28 +81,25 @@ export function useNativeMusic(service: NativeService | null, showRecommendation
       }).catch(() => {});
     };
     if (service === "Spotify") {
-      const loadRows = () => {
-        if (!showRecommendations || !active) return;
-        SpotifyRemote.getRecommended().then(({ sections }) => {
-          if (active) setSections(sections.map(musicOnly).filter(x => x.items.length && !NON_MUSIC.test(x.title)));
-        }).catch(() => {});
+      const watch = watchSpotifyRemote({
+        sections: showRecommendations ? setSections : undefined,
+        installed: setSpotifyInstalled,
+        state: s => isNativeSong(s) ? onState(s) : setNowPlaying(null),
+        connection: status => {
+          if (status === "connected") return;
+          setNowPlaying(null);
+          if (status !== "disconnected") {
+            follow.current = null;
+            setSections([]);
+          }
+        },
+      });
+      void watch.ready.catch(() => {});
+      return () => {
+        active = false;
+        follow.current = null;
+        watch.stop();
       };
-      configureSpotifyRemote().then(({ installed }) => {
-        if (active) setSpotifyInstalled(installed);
-      }).catch(() => {});
-      SpotifyRemote.getState().then(s => {
-        if (!active) return;
-        setSpotifyInstalled(s.installed);
-        if (!receivedEvent && s.state && isNativeSong(s.state)) onState(s.state);
-        if (s.connected) loadRows();
-      }).catch(() => {});
-      listen(SpotifyRemote.addListener("playerState", s => {
-        if (!active) return;
-        receivedEvent = true;
-        if (!isNativeSong(s)) setNowPlaying(null);
-        else onState(s);
-      }));
-      listen(SpotifyRemote.addListener("connection", e => { if (e.status === "connected") loadRows(); }));
     } else {
       const refresh = (st: AppleMusicStatus) => {
         if (!active) return;

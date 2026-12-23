@@ -1,3 +1,4 @@
+import { DEMO_TILES } from "@/data/demoRecording";
 import { stagingTracks } from "@/lib/stories/stagingCatalog";
 import { STAGING_STORIES } from "@/lib/stories/reader";
 import { useState, useCallback, useEffect, useRef } from "react";
@@ -8,6 +9,7 @@ import MusicNerdLogo from "@/components/MusicNerdLogo";
 import TileRow from "@/components/TileRow";
 import SearchOverlay from "@/components/SearchOverlay";
 import PageTransition from "@/components/PageTransition";
+import AppleLibraryRetry from "@/components/AppleLibraryRetry";
 import ArtistUpdatesSection from "@/components/ArtistUpdatesSection";
 import { useUserProfile, greeting } from "@/hooks/useMusicNerdState";
 import { usePersonalizedCatalog } from "@/hooks/usePersonalizedCatalog";
@@ -19,7 +21,7 @@ import { usePreGenGate } from "@/contexts/PreGenGateContext";
 export default function Browse() {
   const [searchOpen, setSearchOpen] = useState(false);
   const navigate = useNavigate();
-  const { profile } = useUserProfile();
+  const { profile, saveProfile } = useUserProfile();
   const { preGenAllowed } = usePreGenGate();
   // Direct-navigating to /browse (refresh, bookmark, new tab) skips
   // PreparingExperience and lands here with the pre-gen gate closed.
@@ -64,50 +66,7 @@ export default function Browse() {
     readyCount: artistUpdatesReady,
   } = useArtistUpdatesContext();
 
-  const demoItems = STAGING_STORIES ? stagingTracks(profile?.streamingService === "Apple Music") : [
-    {
-      id: "demo-around-the-world",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b2738ac778cc7d88779f74d33311",
-      title: "Around the World",
-      subtitle: "Daft Punk",
-      href: "/listen/demo-around-the-world?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b2738ac778cc7d88779f74d33311",
-    },
-    {
-      id: "demo-weird-fishes",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b273de3c04b5fc750b68899b20a9",
-      title: "Weird Fishes/Arpeggi",
-      subtitle: "Radiohead",
-      href: "/listen/demo-weird-fishes?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b273de3c04b5fc750b68899b20a9",
-    },
-    {
-      id: "demo-oms-at-play",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b27305b43e15352510b1b9c9a5a5",
-      title: "Oms at Play",
-      subtitle: "Pete Rango",
-      href: "/listen/demo-oms-at-play?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b27305b43e15352510b1b9c9a5a5",
-    },
-    {
-      id: "demo-slack",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b273e9c4a69ecd5c43229cfd03f3",
-      title: "SLACK",
-      subtitle: "Jamee Cornelia",
-      href: "/listen/demo-slack?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b273e9c4a69ecd5c43229cfd03f3",
-    },
-    {
-      id: "demo-humble",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b2738b52c6b9bc4e43d873869699",
-      title: "HUMBLE.",
-      subtitle: "Kendrick Lamar",
-      href: "/listen/demo-humble?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b2738b52c6b9bc4e43d873869699",
-    },
-    {
-      id: "demo-bad-guy",
-      imageUrl: "https://i.scdn.co/image/ab67616d0000b27350a3147b4edd7701a876c6ce",
-      title: "bad guy",
-      subtitle: "Billie Eilish",
-      href: "/listen/demo-bad-guy?art=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b27350a3147b4edd7701a876c6ce",
-    },
-  ];
+  const demoItems = STAGING_STORIES ? stagingTracks(profile?.streamingService === "Apple Music") : DEMO_TILES;
 
   // Total tile rows (personalized + demo)
   const totalRows = allRows.length + 1;
@@ -277,6 +236,7 @@ export default function Browse() {
           </div>
           <div className="flex items-center gap-3">
             <button
+              aria-label="Search"
               onClick={() => setSearchOpen(true)}
               className={`flex h-10 items-center gap-2 rounded-full bg-foreground/5 px-5 text-sm text-muted-foreground transition-all hover:bg-foreground/10 hover:text-foreground ${
                 kbNavActive && rowIndex === -1 && colIndex === 1 ? focusGlow + " scale-105" : ""
@@ -322,6 +282,15 @@ export default function Browse() {
           </p>
         </div>
 
+        {profile?.streamingService === "Apple Music" && !profile.topTracks?.length && (
+          <div className="mx-4 mb-6 max-w-md md:mx-10 md:mb-8">
+            <AppleLibraryRetry inBrowse onLoaded={({ topArtists, topTracks, artistIds, artistImages, trackImages }) => {
+              void saveProfile({ ...profile, topArtists, topTracks, artistIds, artistImages, trackImages,
+                tasteRefreshedAt: new Date().toISOString() });
+            }} />
+          </div>
+        )}
+
         {/* "Your artists, lately" — nested per-artist rows of updates.
             Replaces the old Jump-Back-In + Top-Artists rows; moves Browse
             away from the Spotify-shaped layout. */}
@@ -344,7 +313,7 @@ export default function Browse() {
           />
         ))}
 
-        {/* Demo Tracks — hardcoded for live demos */}
+        {/* Demo Tracks */}
         <TileRow
           label="Demo Tracks"
           items={demoItems}

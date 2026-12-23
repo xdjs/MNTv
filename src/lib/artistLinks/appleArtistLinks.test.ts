@@ -28,7 +28,7 @@ it("identifies an Apple Music artist through one of their own songs, then reads 
   expect(sections.support.map(link => link.siteName)).toEqual(["bandcamp"]);
   // Only the song credited to this artist alone was tried.
   expect(m.request).toHaveBeenCalledTimes(1);
-  expect(m.request.mock.calls[0][0]).toEqual({ uri: "apple:song:1", artist: "Dutchyyy", title: "RawSauce" });
+  expect(m.request.mock.calls[0][0]).toEqual({ uri: "apple:song:1", artist: "Dutchyyy", title: "RawSauce", artistId: "1441031895" });
 });
 
 it("shows nothing when the songs say another artist, there is no song, or the lookup fails", async () => {

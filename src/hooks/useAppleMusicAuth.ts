@@ -1,124 +1,41 @@
-/**
- * Apple Music authorization via MusicKit JS v3.
- *
- * Unlike Spotify's PKCE redirect flow, Apple Music uses a popup:
- *   1. Fetch Developer Token from our edge function
- *   2. Load MusicKit JS SDK (lazy singleton)
- *   3. Configure MusicKit with the Developer Token
- *   4. Call MusicKit.getInstance().authorize() — shows Apple popup
- *   5. Returns a Music User Token directly (no redirect, no callback page)
- *
- * The Music User Token has no refresh mechanism — if it expires or the user
- * revokes access, the app must prompt them to re-authorize.
- */
-
+import { authorizeInMusicWindow } from "@/lib/musicKitWindow";
+import { ensureSupabaseSession } from "@/lib/ensureSupabaseSession";
 import { supabase } from "@/integrations/supabase/client";
 import { loadMusicKitSDK } from "@/lib/musickitLoader";
 import { readAppleStorefront } from "@/lib/appleStorefront";
+import { readAppleLibrary, type AppleMusicTaste } from "@/lib/appleLibrary";
 import { fetchAppleDeveloperToken, saveAppleMusicToken } from "./useAppleMusicToken";
 
-// ── Auth flow ─────────────────────────────────────────────────────────
-
-/**
- * Kick off Apple Music authorization.
- * On success, persists tokens to localStorage and returns the Music User Token.
- * On cancellation or failure, returns null.
- */
-export async function initiateAppleMusicAuth(): Promise<string | null> {
-  try {
-    // 1. Fetch Developer Token from edge function
-    const developerToken = await fetchAppleDeveloperToken();
-    if (!developerToken) {
-      console.error("[AppleMusic] No developer token — cannot authorize");
-      return null;
-    }
-
-    // 2. Load MusicKit JS
-    await loadMusicKitSDK();
-    if (!window.MusicKit) {
-      console.error("[AppleMusic] MusicKit failed to load");
-      return null;
-    }
-
-    // 3. Configure MusicKit with the Developer Token
-    await window.MusicKit.configure({
-      developerToken,
-      app: { name: "MusicNerd TV", build: "1.0.0" },
-    });
-
-    const music = window.MusicKit.getInstance();
-
-    // 4. Open authorize popup — resolves with Music User Token
-    const musicUserToken = await music.authorize();
-    if (!musicUserToken) {
-      console.warn("[AppleMusic] Authorization cancelled or denied");
-      return null;
-    }
-
-    // 5. Persist tokens
-    saveAppleMusicToken(musicUserToken, developerToken);
-    return musicUserToken;
-  } catch (err) {
-    console.error("[AppleMusic] initiateAppleMusicAuth failed:", err);
-    return null;
-  }
+/** The parent tab owns the attempt. Consent precedes the TV guest session. */
+export async function initiateAppleMusicAuth(signal?: AbortSignal): Promise<string | null> {
+  let developerToken = "";
+  const token = await authorizeInMusicWindow(async () => {
+    const [fresh] = await Promise.all([fetchAppleDeveloperToken(), loadMusicKitSDK()]);
+    if (!fresh || !window.MusicKit || signal?.aborted) throw new Error("Apple Music unavailable");
+    developerToken = fresh;
+    try {
+      const current = window.MusicKit.getInstance();
+      if (current) return current;
+    } catch { /* First visit. */ }
+    return window.MusicKit.configure({ developerToken, app: { name: "MusicNerd TV", build: "1.0.0" } });
+  }, signal);
+  if (!token || signal?.aborted) return null;
+  await ensureSupabaseSession();
+  if (signal?.aborted) return null;
+  saveAppleMusicToken(token, developerToken);
+  return token;
 }
 
 // ── Taste profile fetch (mirrors useSpotifyAuth.fetchSpotifyTaste) ────
 
-export interface AppleMusicTaste {
-  topArtists: string[];
-  topTracks: string[];
-  artistImages: Record<string, string>;
-  artistIds: Record<string, string>;
-  trackImages: { title: string; artist: string; imageUrl: string; uri?: string }[];
-  displayName: string | null;
-}
+export type { AppleMusicTaste };
 
-/**
- * Fetch a taste profile from the user's Apple Music library.
- *
- * Calls the `apple-taste` edge function which combines
- * `/me/history/heavy-rotation` with `/me/recent/played/tracks` into a
- * weighted-frequency ranking. Response matches `spotify-taste` shape
- * plus `partial: true` so callers can treat Apple taste as softer signal.
- *
- * Returns null on any failure — the caller (Connect.tsx) continues
- * onboarding with empty taste data rather than blocking the flow.
- */
-export async function fetchAppleMusicTaste(musicUserToken: string): Promise<AppleMusicTaste | null> {
-  try {
+export function fetchAppleMusicTaste(musicUserToken: string): Promise<AppleMusicTaste | null> {
+  return readAppleLibrary(musicUserToken, async signal => {
     const { data, error } = await supabase.functions.invoke("apple-taste", {
       body: { musicUserToken, storefront: readAppleStorefront() },
+      signal,
     });
-    if (error) {
-      console.error("[AppleMusic] fetchAppleMusicTaste failed:", error);
-      return null;
-    }
-    // Shape check: Array.isArray alone is insufficient because a
-    // `[1, 2, 3]` payload passes but breaks every downstream string
-    // consumer. Verify the element type too. Same for trackImages
-    // (downstream code reads .title / .artist / .imageUrl).
-    if (
-      !data ||
-      !Array.isArray(data.topArtists) ||
-      !data.topArtists.every((a: unknown) => typeof a === "string") ||
-      !Array.isArray(data.topTracks ?? []) ||
-      !Array.isArray(data.trackImages ?? [])
-    ) {
-      console.warn("[AppleMusic] fetchAppleMusicTaste returned unexpected shape:", data);
-      return null;
-    }
-    return {
-      topArtists: data.topArtists as string[],
-      topTracks: (data.topTracks ?? []) as string[],
-      artistImages: (data.artistImages ?? {}) as Record<string, string>,
-      artistIds: (data.artistIds ?? {}) as Record<string, string>,
-      trackImages: (data.trackImages ?? []) as AppleMusicTaste["trackImages"],
-      displayName: (data.displayName ?? null) as string | null,
-    };
-  } catch (err) {
-    console.error("[AppleMusic] fetchAppleMusicTaste exception:", err);
-    return null;
-  }
+    return error ? null : data;
+  });
 }

@@ -1,3 +1,4 @@
+import { firstPlayEnabled } from "@/lib/stories/firstPlayEnabled";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ExternalLink, Loader2, Play, X } from "lucide-react";
@@ -5,8 +6,8 @@ import { homeStories, type HomeArtist, type HomeSong } from "@/lib/stories/homeS
 import { storySource, type PublishedStory } from "@/lib/stories/reader";
 import { useStoriesEnvironment } from "@/hooks/useStoriesEnvironment";
 
-// First stories for a few of the listener's artists, wherever first-play research is on.
-const RESEARCH = import.meta.env.VITE_AUTO_ARTIST_STORIES !== "false" && import.meta.env.MNTV_BUILD_TARGET !== "production";
+// Browsing stays read-only except in an explicitly enabled staging review.
+const RESEARCH = import.meta.env.VITE_RESEARCH_ON_HOME === "true" && firstPlayEnabled();
 
 type Kind = PublishedStory["kind"] | "new-release" | "collab";
 /** One card: a saved story, or a release from the catalog. */
@@ -80,7 +81,7 @@ export default function HomeStoriesRail({ songs, apple = false, onPlay, onStatus
       setPending({ done: progress.done, total: progress.total, researching: progress.researching });
       // Artists appear as each one is ready, never fewer than are already shown.
       setArtists(shown => progress.artists.length >= shown.length ? progress.artists : shown);
-    }, RESEARCH).then(found => {
+    }, RESEARCH && environment === "staging").then(found => {
       if (control.signal.aborted) return;
       setPending(undefined);
       setSettled(true);

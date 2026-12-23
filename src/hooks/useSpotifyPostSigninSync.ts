@@ -70,8 +70,11 @@ export function useSpotifyPostSigninSync({ onSynced }: UseSpotifyPostSigninSyncO
   const syncedUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!user) return;
-    if (user.app_metadata?.provider !== "spotify") return;
+    if (!user || user.app_metadata?.provider !== "spotify") {
+      syncedUserIdRef.current = null;
+      setSyncError(null);
+      return;
+    }
     if (syncedUserIdRef.current === user.id) return;
     // Wait for useUserProfile's DB hydration to settle before deciding
     // whether to fetch. Without this gate, a returning user (DB row
@@ -98,7 +101,7 @@ export function useSpotifyPostSigninSync({ onSynced }: UseSpotifyPostSigninSyncO
 
     let cancelled = false;
     const runLabel = retryTick === 0 ? "initial" : `retry#${retryTick}`;
-    console.info(`[post-signin-sync] ${runLabel} start for user=${user.id}`);
+    if (import.meta.env.DEV) console.info(`[post-signin-sync] ${runLabel} start`);
     setSyncError(null);
     // Defer the spinner — a returning user's DB-load merge usually
     // populates profile within ~200-400ms, which would re-fire the
@@ -124,6 +127,11 @@ export function useSpotifyPostSigninSync({ onSynced }: UseSpotifyPostSigninSyncO
           // Don't mark as synced so a subsequent retry can succeed.
           console.warn(`[post-signin-sync] ${runLabel} getSession threw:`, err);
           if (!cancelled) setSyncError("We couldn't read your session. Try again?");
+          return;
+        }
+        if (cancelled) return;
+        if (session?.user && session.user.id !== user.id) {
+          setSyncError("Your account changed. Reconnect to Spotify.");
           return;
         }
         const accessToken = session?.provider_token;

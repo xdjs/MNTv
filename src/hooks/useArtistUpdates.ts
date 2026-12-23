@@ -1,4 +1,4 @@
-import { readArtistUpdates, sameLabel, STAGING_STORIES, updatesForCredit } from "@/lib/stories/reader";
+import { readArtistUpdates, sameLabel, SHARED_STORIES, updatesForCredit } from "@/lib/stories/reader";
 import { hasFactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import type { FactEvidence } from "../../supabase/functions/_shared/hasFactEvidence";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -216,7 +216,7 @@ export function useArtistUpdates(
   const artistIds = profile?.artistIds ?? {};
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    if (!STAGING_STORIES) return;
+    if (!SHARED_STORIES) return;
     const recheck = () => setRefresh(value => value + 1);
     document.addEventListener("visibilitychange", recheck);
     window.addEventListener("focus", recheck);
@@ -225,13 +225,13 @@ export function useArtistUpdates(
       window.removeEventListener("focus", recheck);
     };
   }, []);
-  const songs = apple && STAGING_STORIES ? (profile?.trackImages ?? []).slice(0, 15)
+  const songs = apple && SHARED_STORIES ? (profile?.trackImages ?? []).slice(0, 15)
     .map(({ uri, title, artist }) => ({ uri, title, artist })) : [];
   const topArtistsSig = JSON.stringify([rotatedArtists.map(name => [name, artistIds[name]]), songs]);
 
   useEffect(() => {
     setReadFrom(environment);
-    if (!rotatedArtists.length || STAGING_STORIES && document.hidden) {
+    if (!rotatedArtists.length || SHARED_STORIES && document.hidden) {
       setLoading(false);
       setGroups([]);
       setReadyCount(0);
@@ -250,7 +250,7 @@ export function useArtistUpdates(
     const controller = new AbortController();
     // The Apple taste feed mixes recent songs with heavy rotation artists.
     // Only fill a missing song sample. Never override a conflicting sample.
-    const missing = apple && STAGING_STORIES ? artists.flatMap(name => {
+    const missing = apple && SHARED_STORIES ? artists.flatMap(name => {
       const id = artistIds[name];
       const sampled = songs.some(track => track.uri?.startsWith("apple:song:") && sameLabel(track.artist, name));
       return id && !sampled ? [{ id, name }] : [];
@@ -260,12 +260,12 @@ export function useArtistUpdates(
     async function fetchOne(artist: string): Promise<void> {
       const artistId = artistIds[artist];
       const key = `${apple}::${storefront}::${artist}::${artistId ?? ""}::${tier}`;
-      if (!STAGING_STORIES && inFlightRef.current.has(key)) return;
+      if (!SHARED_STORIES && inFlightRef.current.has(key)) return;
       inFlightRef.current.add(key);
       try {
-        if (STAGING_STORIES) {
+        if (SHARED_STORIES) {
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
-          let updates = await readArtistUpdates(artist, artistId, apple, signal);
+          let updates = await readArtistUpdates(artist, artistId, apple, signal, songs);
           if (!updates.length && fallback && artistId && !cancelled) {
             const credit = await fallback(artist, artistId, signal);
             if (credit) updates = await updatesForCredit(artist, artistId, credit, signal);

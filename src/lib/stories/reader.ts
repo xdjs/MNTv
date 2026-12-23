@@ -3,12 +3,13 @@ import { z } from "zod";
 import { isSafeUrl } from "@/lib/urlSafety";
 import { PUBLIC_BUILD } from "./buildKind";
 import { storiesApi, type StoriesApi } from "./environment";
+import { applePageCredit, type ArtistSong } from "./applePageCredit";
 import { appleArtists } from "./stagingCatalog";
 import { untilSwitched } from "./untilSwitched";
 import type { ArtistUpdate } from "@/hooks/useArtistUpdates";
 
 // Vercel preview and custom staging both use Vite's production mode.
-// Production and ordinary local builds retain their current behavior.
+// The public reader is selected at build time. Local review is opt-in.
 // The internal iPhone build serves the app from capacitor://localhost.
 export function isStoryReview(host: string, target: string, mode: string) {
   if (host === "staging.mntv.musicnerd.net") return true;
@@ -16,14 +17,16 @@ export function isStoryReview(host: string, target: string, mode: string) {
   return (mode === "staging" || mode === "internal") && ["localhost", "127.0.0.1", "[::1]"].includes(host);
 }
 
-// The public build compiles this reader, its hosts and its screens out.
+// Only review builds can see the example catalog or use session-only saves.
 export const STAGING_STORIES = !PUBLIC_BUILD && isStoryReview(
   globalThis.location?.hostname ?? "", import.meta.env.MNTV_BUILD_TARGET, import.meta.env.MODE,
 );
 
+export const SHARED_STORIES = PUBLIC_BUILD || STAGING_STORIES;
+
 export type ArtistCredit = { provider: "spotify" | "deezer"; id: string; name: string };
-/** `others` are the artists credited after the first; `song` is the Spotify track being played. */
-export type StoryRequest = { credit: ArtistCredit; track?: string; album?: string; others?: ArtistCredit[]; song?: string };
+/** The first credit leads. A song is identified by Spotify track ID or ISRC. */
+export type StoryRequest = { credit: ArtistCredit; track?: string; album?: string; others?: ArtistCredit[]; song?: string; readOnly?: boolean };
 
 function webUrl(value: unknown): string | undefined {
   if (!isSafeUrl(value)) return;
@@ -71,17 +74,14 @@ export type StoryFeed = {
   lookupUnavailable?: boolean;
   /** The app could not confirm which recording is playing. */
   unmatched?: boolean;
-  /** The recording is known, but Music Nerd has no single artist for its credit. */
   missing?: boolean;
-  /** `generating` is the first artist's own job; the feed's flag also covers the other artists'. */
-  /** `about` is the song being played, when it can be named to Music Nerd: it is researched first. */
+  /** The first artist’s own job and, when known, its recording. */
   gap?: { artistId: string; generating?: boolean; about?: { track: string; song: string };
     refresh: (signal: AbortSignal) => Promise<StoryFeed> };
   /** A song with several credited artists: the song on Spotify, its first artist, the other
    *  artists with no stories of their own yet, and how to read all of it again. */
-  shared?: { song?: string; artistId: string; uncovered: string[]; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
-  /** The artist has stories, and none about the song being played. */
-  songGap?: { artistId: string; title: string; song: string; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
+  shared?: { song?: string; artistId: string; leadUncovered?: boolean; uncovered: string[]; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
+  songGap?: { artistId: string; generating?: boolean; title: string; song: string; refresh: (signal: AbortSignal) => Promise<StoryFeed> };
 };
 const empty: StoryFeed = { stories: [], generating: false };
 
@@ -164,15 +164,14 @@ function saidTitle(title: string) {
   return bare.trim().includes(" ") ? bare : whole;
 }
 
-/**
- * A story researched for the song, or an artist's story that names it, is about the song.
- * One researched for the song that never names it is about what surrounds the song, most
- * often its album (Pete, 2026-12-21): it keeps its place with the song's stories and says so.
- */
-function aboutSong(story: PublishedStory, title: string, artists: string[]): PublishedStory {
+/** Trust the verified track scope even when the writer uses a pronoun. Only
+ * explicit album context earns an album label. */
+function aboutSong(story: PublishedStory, title: string, artists: string[], album?: string | null): PublishedStory {
   const text = story.headline + "\n" + story.text;
   if (story.kind === "track") {
-    return !title || said(text).includes(saidTitle(title)) ? { ...story, song: true } : { ...story, song: true, ofAlbum: true };
+    const albumContext = title && !said(text).includes(saidTitle(title)) &&
+      (mentions(text, "album") || album && namesSong(text, album, artists));
+    return albumContext ? { ...story, song: true, ofAlbum: true } : { ...story, song: true };
   }
   return story.kind === "artist" && namesSong(text, title, artists) ? { ...story, song: true } : story;
 }
@@ -220,23 +219,29 @@ export async function readStories(request: StoryRequest, signal: AbortSignal): P
 
 async function loadStories(request: StoryRequest, signal: AbortSignal): Promise<StoryFeed> {
   const api = storiesApi();
-  const artistId = await resolveArtist(api, request.credit, signal);
+  const [artistId, credits] = await Promise.all([
+    resolveArtist(api, request.credit, signal),
+    Promise.all((request.others ?? []).slice(0, 5).map(async other => {
+      const id = await resolveArtist(api, other, briefly(signal)).catch(() => undefined);
+      return id ? { artistId: id, name: other.name } : undefined;
+    })),
+  ]);
   if (signal.aborted) return empty;
-  if (!artistId) return { ...empty, missing: true };
+  const others = credits.filter(other => !!other && other.artistId !== artistId)
+    .filter((other, at, all) => all.findIndex(o => o.artistId === other.artistId) === at);
+  const shared = others.length ? { name: request.credit.name, others, song: request.song } : undefined;
+  if (!artistId) {
+    // Valid guests can supply their own stories, never a lead recording or a research target.
+    const stories = shared ? shareFeed([], [], shared, await otherFeeds(api, shared, signal)).stories : [];
+    return { ...empty, stories, missing: true };
+  }
   const query = new URLSearchParams();
   for (const key of ["track", "album"] as const) {
     const value = request[key]?.trim();
     if (value && value.length <= 200 && !value.includes("\0")) query.set(key, value);
   }
   const path = "/api/artist/" + artistId + "/stories" + (query.toString() ? "?" + query : "");
-  // Everyone else on the song that Music Nerd has. One who can't be matched in time is left out.
-  const others = (await Promise.all((request.others ?? []).slice(0, 5).map(async other => {
-    const id = await resolveArtist(api, other, briefly(signal)).catch(() => undefined);
-    return id && id !== artistId ? { artistId: id, name: other.name } : undefined;
-  }))).filter(other => !!other).filter((other, at, all) => all.findIndex(o => o.artistId === other.artistId) === at);
-  if (signal.aborted) return empty;
-  return readPage(api, path, artistId, query, signal, request.credit.name,
-    others.length ? { name: request.credit.name, others, song: request.song } : undefined, request.song);
+  return readPage(api, path, artistId, query, signal, request.credit.name, shared, request.song);
 }
 
 type Shared = { name: string; others: { artistId: string; name: string }[]; song?: string };
@@ -256,7 +261,8 @@ function briefly(signal: AbortSignal) {
 async function artistFeed(api: StoriesApi, artistId: string, signal: AbortSignal) {
   const data = result.parse(await get(api, "/api/artist/" + artistId + "/stories", signal));
   if (data.artistId !== artistId) throw new Error("Unexpected Stories artist");
-  return { generating: data.generating, rows: editorial(data.stories.artist), failed: false };
+  const uncovered = isStoryCoverageGap({ artist: data.stories.artist, album: [], track: [] });
+  return { generating: data.generating, rows: editorial(data.stories.artist), uncovered };
 }
 
 const editorial = (rows: unknown[]) => rows.flatMap(raw => {
@@ -264,21 +270,17 @@ const editorial = (rows: unknown[]) => rows.flatMap(raw => {
   return parsed.success && (parsed.data.kind === "artist" || parsed.data.kind === "discovery") ? [parsed.data] : [];
 });
 
-/**
- * A song with several artists: stories about them together lead, then each
- * artist's own stories take turns, the first-credited artist first. A story
- * is about them together when it is in more than one of these artists' feeds
- * (the API links it to each), or when one artist's story names another of
- * them by their whole name, capitals included. A story linked from an artist
- * who is not on this song is simply one of that artist's stories.
- */
-async function shareFeed(api: StoriesApi, lead: PublishedStory[], all: PublishedStory[],
-  shared: Shared, signal: AbortSignal, title = "") {
-  const feeds = await Promise.all(shared.others.map(async other => ({
+function otherFeeds(api: StoriesApi, shared: Shared, signal: AbortSignal) {
+  return Promise.all(shared.others.map(async other => ({
     ...other,
     ...await artistFeed(api, other.artistId, briefly(signal))
-      .catch(() => ({ generating: false, rows: [] as PublishedStory[], failed: true })),
+      .catch(() => ({ generating: false, rows: [] as PublishedStory[], uncovered: false })),
   })));
+}
+
+// The song leads, then collaborations, then each artist takes a turn.
+function shareFeed(lead: PublishedStory[], all: PublishedStory[], shared: Shared,
+  feeds: Awaited<ReturnType<typeof otherFeeds>>, title = "") {
   const everyone = [{ name: shared.name, rows: all }, ...feeds];
   const credited = everyone.map(artist => artist.name);
   // Any of these artists' stories that names the song joins the song's own stories, in front.
@@ -289,7 +291,7 @@ async function shareFeed(api: StoriesApi, lead: PublishedStory[], all: Published
       if (told.song && !named.has(story.id) && !lead.some(l => l.id === story.id)) named.set(story.id, told);
     }
   }
-  lead = [...lead, ...named.values()];
+  lead = songFirst([...lead, ...named.values()]);
   const feedsWith = new Map<string, number>();
   for (const artist of everyone) {
     for (const id of new Set(artist.rows.map(story => story.id))) feedsWith.set(id, (feedsWith.get(id) ?? 0) + 1);
@@ -322,21 +324,20 @@ async function shareFeed(api: StoriesApi, lead: PublishedStory[], all: Published
   return {
     stories,
     generating: feeds.some(feed => feed.generating),
-    // Only their own artist stories count: a linked one is another artist's research.
-    // A feed that couldn't be read is unknown, not empty.
-    uncovered: feeds.filter(feed => !feed.failed && !feed.rows.some(story => story.kind === "artist" && !story.linked))
-      .map(feed => feed.artistId),
+    uncovered: feeds.filter(feed => feed.uncovered).map(feed => feed.artistId),
   };
 }
 
 async function readPage(api: StoriesApi, path: string, artistId: string, query: URLSearchParams,
   signal: AbortSignal, artistName: string, shared?: Shared, songId?: string): Promise<StoryFeed> {
-  const data = result.parse(await get(api, path, signal));
+  const [raw, feeds] = await Promise.all([get(api, path, signal), shared ? otherFeeds(api, shared, signal) : []]);
+  const data = result.parse(raw);
   if (data.artistId !== artistId) throw new Error("Unexpected Stories artist");
   // The default response keeps support outside the editorial lists. Never
   // turn a CTA into a fact, even if an older response mixes it into a list.
   const seen = new Set<string>();
-  const gap = query.has("track") && isStoryCoverageGap(data.stories);
+  const { track: tracks, album, artist } = data.stories;
+  const gap = query.has("track") && isStoryCoverageGap({ track: tracks, album, artist });
   const stories: PublishedStory[] = [];
   for (const kind of ["track", "album", "artist", "discovery"] as const) {
     if ((kind === "track" || kind === "album") && !query.has(kind)) continue;
@@ -346,8 +347,7 @@ async function readPage(api: StoriesApi, path: string, artistId: string, query: 
       seen.add(parsed.data.id);
       stories.push(parsed.data);
     }
-    // The song's and the album's stories lead, and the artist's follow them (Pete,
-    // 2026-12-21). A recommendation is only the fallback when there is nothing else.
+    // Recommendations are a fallback when there are no editorial rows.
     if (kind === "artist" && stories.length) break;
   }
   const refresh = (next: AbortSignal) => readPage(api, path, artistId, query, next, artistName, shared, songId);
@@ -356,7 +356,7 @@ async function readPage(api: StoriesApi, path: string, artistId: string, query: 
   // A discovery can be the fallback while idle. While waiting for a story,
   // let the research status take its place, including when joining a job.
   const credited = [artistName, ...(shared?.others.map(other => other.name) ?? [])];
-  const shown = gap && data.generating ? [] : songFirst(stories.map(story => aboutSong(story, title, credited)));
+  const shown = gap && data.generating ? [] : songFirst(stories.map(story => aboutSong(story, title, credited, query.get("album"))));
   const feed: StoryFeed = {
     stories: shown, generating: data.generating,
     gap: gap ? { artistId, generating: data.generating, refresh } : undefined,
@@ -364,21 +364,22 @@ async function readPage(api: StoriesApi, path: string, artistId: string, query: 
   // An artist with stories and none researched for this song: the song is owed its own.
   const track = query.get("track");
   if (feed.gap && track && songId) feed.gap.about = { track, song: songId };
-  // Only a song known on Spotify can be asked about: Music Nerd checks the title against it.
-  if (track && songId && !gap && stories.length && !stories.some(story => story.kind === "track")) {
-    feed.songGap = { artistId, title: track, song: songId, refresh };
+  // A malformed track row is not an empty recording.
+  if (track && songId && !gap && stories.length && isStoryCoverageGap({ track: tracks, artist: [], album: [] })) {
+    feed.songGap = { artistId, title: track, song: songId, generating: data.generating, refresh };
   }
   if (!shared || signal.aborted) return feed;
   // The song's and album's own stories lead as they are. Every artist's own stories then
   // take turns, the first artist's included, each saying whose it is.
   const lead = shown.filter(story => story.kind === "track" || story.kind === "album");
-  const merged = await shareFeed(api, lead, editorial(data.stories.artist), shared, signal, title);
+  const merged = shareFeed(lead, editorial(data.stories.artist), shared, feeds, title);
   return {
     ...feed,
     // With nothing from anyone, the first artist's own fallback stays as it was.
     stories: merged.stories.length ? merged.stories : shown,
     generating: data.generating || merged.generating,
-    shared: { song: shared.song, artistId, uncovered: merged.uncovered, refresh },
+    shared: { song: shared.song, artistId, uncovered: merged.uncovered, refresh,
+      leadUncovered: isStoryCoverageGap({ artist, track: [], album: [] }) },
   };
 }
 
@@ -391,9 +392,10 @@ export function storySource(story: PublishedStory) {
 }
 
 export async function readArtistUpdates(artist: string, id: string | undefined, apple: boolean,
-  signal: AbortSignal): Promise<ArtistUpdate[]> {
+  signal: AbortSignal, songs: ArtistSong[] = []): Promise<ArtistUpdate[]> {
   if (!id) return [];
-  const credit = apple ? appleArtists.get(id) : { provider: "spotify" as const, id, name: artist };
+  const credit = apple ? appleArtists.get(id) ?? await applePageCredit(artist, id, songs, signal)
+    : { provider: "spotify" as const, id, name: artist };
   if (!credit || !sameLabel(credit.name, artist)) return [];
   return updatesForCredit(artist, id, credit, signal);
 }

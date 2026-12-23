@@ -111,7 +111,7 @@ describe("public Stories reader", () => {
     expect(fetch.mock.calls[1][0]).toEqual(root + "/api/artist/" + id + "/stories");
   });
 
-  it("labels a story researched for the song that never names it as the album's, after the song's own", async () => {
+  it("labels explicit album context after the song's own stories", async () => {
     const t = (n: number, headline: string) => ({ ...story, kind: "track", id: `cccccccc-0000-4000-8000-00000000000${n}`, headline });
     const ofAlbum = t(1, "The Band recorded the album in Nashville");
     // Another service's spelling of the title still names the song.
@@ -137,7 +137,7 @@ describe("public Stories reader", () => {
     // A one-word remainder is too ordinary to trust: "The End" is not named by "the end of the tour".
     const tour = t(3, "The Band fell out before the tour's end");
     serve({ track: [tour] });
-    expect((await readStories({ ...request, track: "The End" }, signal)).stories.map(s => !!s.ofAlbum)).toEqual([true]);
+    expect((await readStories({ ...request, track: "The End" }, signal)).stories.map(s => !!s.ofAlbum)).toEqual([false]);
   });
 
   it("shows an artist's stories that name the song being played first, and never guesses from a short or lowercase match", async () => {

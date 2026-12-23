@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { DEMO_TRACKS, getDemoTrackUri, getDemoTrackById, type DemoTrackMeta } from "./seedNuggets";
+import { DEMO_TRACKS, demoRecording, type DemoTrackMeta } from "./demoRecording";
+import { getDemoTrackById } from "./seedNuggets";
 
-describe("getDemoTrackUri", () => {
+describe("demoRecording", () => {
   const withApple: DemoTrackMeta = {
     id: "test-with-apple",
     artist: "Daft Punk",
@@ -24,27 +25,27 @@ describe("getDemoTrackUri", () => {
   };
 
   it("returns appleMusicUri when service is 'Apple Music' and appleMusicUri is set", () => {
-    expect(getDemoTrackUri(withApple, "Apple Music")).toBe("apple:song:1609438415");
+    expect(demoRecording(withApple, "Apple Music").uri).toBe("apple:song:1609438415");
   });
 
   it("falls back to trackUri when service is 'Apple Music' but appleMusicUri is missing", () => {
-    expect(getDemoTrackUri(withoutApple, "Apple Music")).toBe("spotify:track:4wajJ1o7jWIg62YqpkHC7S");
+    expect(demoRecording(withoutApple, "Apple Music").uri).toBe("spotify:track:4wajJ1o7jWIg62YqpkHC7S");
   });
 
   it("returns trackUri when service is 'Spotify'", () => {
-    expect(getDemoTrackUri(withApple, "Spotify")).toBe("spotify:track:1pKYYY0dkg23sQQXi0Q5zN");
+    expect(demoRecording(withApple, "Spotify").uri).toBe("spotify:track:1pKYYY0dkg23sQQXi0Q5zN");
   });
 
   it("returns trackUri when service is undefined (guest)", () => {
-    expect(getDemoTrackUri(withApple, undefined)).toBe("spotify:track:1pKYYY0dkg23sQQXi0Q5zN");
+    expect(demoRecording(withApple, undefined).uri).toBe("spotify:track:1pKYYY0dkg23sQQXi0Q5zN");
   });
 
   it("returns trackUri when service is empty string", () => {
-    expect(getDemoTrackUri(withApple, "")).toBe("spotify:track:1pKYYY0dkg23sQQXi0Q5zN");
+    expect(demoRecording(withApple, "").uri).toBe("spotify:track:1pKYYY0dkg23sQQXi0Q5zN");
   });
 
   it("returns trackUri when service is 'YouTube Music' (no handling yet)", () => {
-    expect(getDemoTrackUri(withApple, "YouTube Music")).toBe("spotify:track:1pKYYY0dkg23sQQXi0Q5zN");
+    expect(demoRecording(withApple, "YouTube Music").uri).toBe("spotify:track:1pKYYY0dkg23sQQXi0Q5zN");
   });
 });
 

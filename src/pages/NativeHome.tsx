@@ -1,8 +1,4 @@
-// PROTOTYPE — landing page for the iOS shell.
-//
-// After logging in, the listener picks Spotify (App Remote) or Apple Music
-// (native MusicKit). Music always plays in that app; home shows what it's
-// playing, the listener's own rows from it, and songs with stories ready.
+// iPhone Home follows Spotify App Remote or the active Apple Music queue.
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { createPortal } from "react-dom";
@@ -16,7 +12,7 @@ import { useUserProfile } from "@/hooks/useMusicNerdState";
 import { STORY_DEPTH } from "@/lib/storyDepth";
 import { useNativeSession } from "@/lib/native/useNativeSession";
 import { buildListenRoute } from "@/lib/listenRoute";
-import { STAGING_STORIES } from "@/lib/stories/reader";
+import { SHARED_STORIES, STAGING_STORIES } from "@/lib/stories/reader";
 import { INTERNAL_BUILD } from "@/lib/stories/buildKind";
 import ServerSwitch from "@/components/native/ServerSwitch";
 import HomeStoriesRail from "@/components/native/HomeStoriesRail";
@@ -24,7 +20,7 @@ import { railSongs } from "@/lib/stories/railSongs";
 import { useStoriesEnvironment } from "@/hooks/useStoriesEnvironment";
 import NativePreparing, { type RailStatus } from "@/components/native/NativePreparing";
 import { stagingTracks } from "@/lib/stories/stagingCatalog";
-import { DEMO_TRACKS, getDemoTrackUri } from "@/data/seedNuggets";
+import { DEMO_TRACKS, demoRecording } from "@/data/demoRecording";
 import SearchOverlay from "@/components/SearchOverlay";
 import spotifyLogo from "@/assets/spotify-logo.svg";
 import { setPlayerGateOpen } from "@/lib/native/playerGate";
@@ -60,7 +56,7 @@ export default function NativeHome() {
 
   // Only the original generated feed persists a legacy taste profile.
   useEffect(() => {
-    if (STAGING_STORIES || !entered || !session.ready || !service || profile?.streamingService === service) return;
+    if (SHARED_STORIES || !entered || !session.ready || !service || profile?.streamingService === service) return;
     void saveProfile({ ...(profile ?? {}), streamingService: service, calculatedTier: STORY_DEPTH });
   }, [entered, session.ready, service, profile, saveProfile]);
 
@@ -88,9 +84,7 @@ export default function NativeHome() {
     ? stagingTracks(service === "Apple Music").map(t => ({
       artist: t.artist, title: t.title, album: t.album, uri: t.uri, art: t.imageUrl,
     }))
-    : DEMO_TRACKS.slice(0, 12).map(t => ({
-      artist: t.artist, title: t.title, album: t.album, uri: getDemoTrackUri(t, service ?? undefined), art: t.coverArtUrl,
-    }));
+    : DEMO_TRACKS.slice(0, 12).map(t => ({ ...demoRecording(t, service), art: t.coverArtUrl }));
 
   // Splash until Privy knows whether there's a session (so a logged-in
   // listener never sees the welcome screen flash), then welcome or home.
@@ -102,7 +96,7 @@ export default function NativeHome() {
     : "home";
 
   // Once per launch, the home screen opens behind a splash while its rail gets ready.
-  const [preparing, setPreparing] = useState(() => !prepared && STAGING_STORIES);
+  const [preparing, setPreparing] = useState(() => !prepared && SHARED_STORIES);
   const [railStatus, setRailStatus] = useState<RailStatus>();
   const finishPreparing = useCallback(() => { prepared = true; setPreparing(false); }, []);
   const showPreparing = preparing && screen === "home" && service === "Apple Music";
@@ -196,7 +190,7 @@ export default function NativeHome() {
         )}
 
         {/* Saved stories for the artists behind those rows: read, then play. */}
-        {STAGING_STORIES && (
+        {SHARED_STORIES && (
           <HomeStoriesRail
             songs={railSongs(
               music.sections.flatMap(section => section.items).map(item => ({ ...item, subtitle: item.subtitle ?? "" })),
@@ -252,7 +246,7 @@ export default function NativeHome() {
           {service === "Apple Music"
             ? <AppleMusicBadge className="h-3.5 w-3.5 opacity-70" />
             : <img src={spotifyLogo} alt="" className="h-3.5 w-3.5 opacity-60" />}
-          Music plays in {service ?? "Spotify"}
+          Listening with {service ?? "Spotify"}
         </p>
       </div>
 
@@ -313,7 +307,7 @@ export default function NativeHome() {
                 </div>
               )}
 
-              <p className="mt-7 text-[13px] font-semibold text-white/50">Music plays in</p>
+              <p className="mt-7 text-[13px] font-semibold text-white/50">Music service</p>
               <div className="mt-2 flex gap-1 rounded-full bg-white/10 p-1 text-sm">
                 {(["Spotify", "Apple Music"] as NativeService[]).map((s) => (
                   <button

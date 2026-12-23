@@ -1,4 +1,5 @@
 import { useRef, useState, useCallback, useEffect } from "react";
+import PlayHereButton from "@/components/PlayHereButton";
 import RemoteImage from "@/components/RemoteImage";
 import { Play, Pause, SkipBack, SkipForward } from "lucide-react";
 
@@ -9,6 +10,7 @@ interface MiniPlayerProps {
   trackTitle: string;
   artist: string;
   isPlaying: boolean;
+  deviceName?: string;
   progress: number;
   duration: number;
   onToggle: () => void;
@@ -22,6 +24,7 @@ export default function MiniPlayer({
   trackTitle,
   artist,
   isPlaying,
+  deviceName,
   progress,
   duration,
   onToggle,
@@ -66,7 +69,7 @@ export default function MiniPlayer({
     <div className="relative bg-white/5 backdrop-blur-xl border-t border-white/5">
       {/* Scrub line — thin bar at the very top edge of the mini player */}
       <div
-        className="absolute top-0 inset-x-0 h-5 -translate-y-1/2 cursor-pointer touch-none z-10"
+        className={`absolute top-0 inset-x-0 h-5 -translate-y-1/2 z-10 ${deviceName ? "pointer-events-none" : "cursor-pointer touch-none"}`}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           scrubbingRef.current = true;
@@ -135,7 +138,12 @@ export default function MiniPlayer({
             )}
           </div>
         </div>
-        <div className="flex items-center gap-1 flex-shrink-0">
+        {deviceName ? (
+          <div className="max-w-[44%] text-right">
+            <p className="mb-1 text-xs text-white/70 truncate">Playing on {deviceName}</p>
+            <PlayHereButton onClick={onToggle} />
+          </div>
+        ) : <div className="flex items-center gap-1 flex-shrink-0">
           <button aria-label="Previous track" disabled={!onPrev} className={`h-8 w-8 flex items-center justify-center transition-transform ${onPrev ? "active:scale-90" : "opacity-30 cursor-not-allowed"}`} onClick={onPrev}>
             <SkipBack className="w-3.5 h-3.5 text-white/50" fill="white" fillOpacity={0.5} />
           </button>
@@ -148,7 +156,7 @@ export default function MiniPlayer({
           <button aria-label="Next track" disabled={!onNext} className={`h-8 w-8 flex items-center justify-center transition-transform ${onNext ? "active:scale-90" : "opacity-30 cursor-not-allowed"}`} onClick={onNext}>
             <SkipForward className="w-3.5 h-3.5 text-white/50" fill="white" fillOpacity={0.5} />
           </button>
-        </div>
+        </div>}
       </div>
     </div>
   );

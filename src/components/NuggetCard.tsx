@@ -1,4 +1,4 @@
-import { STAGING_STORIES } from "@/lib/stories/reader";
+import { SHARED_STORIES } from "@/lib/stories/reader";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Compass, BookOpen } from "lucide-react";
@@ -91,7 +91,7 @@ export default function NuggetCard({ nugget, animationStyle, onSourceClick, curr
       <motion.div
         variants={cardVariants}
         style={{
-          backgroundColor: STAGING_STORIES ? "hsl(0 0% 0% / 0.76)" : undefined,
+          backgroundColor: SHARED_STORIES ? "hsl(0 0% 0% / 0.76)" : undefined,
           boxShadow: focused
             ? "0 0 20px 6px hsl(var(--neon-glow) / 0.5), 0 0 50px 12px hsl(var(--neon-glow) / 0.2)"
             : "0 0 8px 2px hsl(var(--neon-glow) / 0.15), 0 0 18px 4px hsl(var(--neon-glow) / 0.07)",
@@ -184,12 +184,12 @@ export default function NuggetCard({ nugget, animationStyle, onSourceClick, curr
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1, transition: { delay: 0.35, duration: 0.3 } }}
-              className={`mb-2 flex items-center gap-2 text-xs md:text-sm ${STAGING_STORIES ? "text-white/80" : "text-muted-foreground"}`}
+              className={`mb-2 flex items-center gap-2 text-xs md:text-sm ${SHARED_STORIES ? "text-white/80" : "text-muted-foreground"}`}
             >
               {nugget.kind === "discovery" && <Compass size={12} className="text-primary" />}
               {nugget.kind === "context" && <BookOpen size={12} className="text-amber-400" />}
               <span className={`uppercase tracking-wider ${nugget.kind === "discovery" ? "text-primary" : nugget.kind === "context" ? "text-amber-400" : ""}`}>
-                {STAGING_STORIES && nugget.kind === "context" ? "The album" : kindLabels[nugget.kind] || nugget.kind}
+                {nugget.kindLabel || (SHARED_STORIES && nugget.kind === "context" ? "The album" : kindLabels[nugget.kind] || nugget.kind)}
               </span>
               {currentTime && (
                 <>
