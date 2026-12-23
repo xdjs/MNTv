@@ -20,7 +20,7 @@ export function songGapKey(feed: StoryFeed | null | undefined) {
  * One job runs per artist. When another is already writing (this song's, from
  * before the feed was read again, or another song's), it is followed first;
  * if the song still has nothing when it ends and has not been asked for, it is
- * asked for then. Only a request the relay accepted uses up the song's ask.
+ * asked for then. A missing acknowledgement is unsafe to retry on focus.
  */
 export async function followSongGap(
   initial: StoryFeed, signal: AbortSignal, apply: (next: StoryFeed) => void,
@@ -33,21 +33,30 @@ export async function followSongGap(
   let writing = initial.generating;
   try {
     for (let round = 0; round < 2; round++) {
+      let recheck = false;
       if (!writing) {
         if (!submit || asked.has(key)) return;
+        // Reserve before awaiting so two readers or a hidden tab cannot submit twice.
+        asked.add(key);
         const outcome = await withStoryDeadline(signal, child =>
           submit(gap.artistId, child, { track: gap.title, song: gap.song })).catch(() => null);
         if (signal.aborted) return;
         // Another job has the artist: follow it, and ask again when it is done.
-        if (outcome !== "busy" && outcome !== null) asked.add(key);
-        if (outcome !== "queued" && outcome !== "busy") return;
-        apply({ ...initial, generating: true });
+        if (outcome === "busy") asked.delete(key);
+        if (outcome === "disabled" || outcome === "limited") return;
+        // A listener may have finished first, or the response may have been lost.
+        recheck = outcome === "covered" || outcome === null;
+        if (!recheck) apply({ ...initial, generating: true });
       }
       let current: StoryFeed = initial;
       for (let poll = 0; poll < 30; poll++) {
-        await waitForStoryPoll(signal, poll < 12 ? 5000 : 10000);
+        if (!recheck || poll > 0) await waitForStoryPoll(signal, poll < 12 ? 5000 : 10000);
         if (signal.aborted) return;
         current = await withStoryDeadline(signal, gap.refresh);
+        // Publishing the same cards again can close the reader. A correction
+        // to the text or its source matters even when the IDs are unchanged.
+        if (recheck && poll === 0 && !current.generating &&
+          JSON.stringify(current.stories) === JSON.stringify(initial.stories)) return;
         if (signal.aborted) return;
         const { stories, changed } = update(current.stories);
         if (changed || !current.generating) apply({ ...current, stories });

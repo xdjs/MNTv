@@ -40,7 +40,7 @@ export async function followEmptyFeed(
         const current = await withStoryDeadline(signal, gap.refresh);
         if (signal.aborted) return;
         if (!current.gap || !current.generating) {
-          apply(outcome === null && current.gap ? { ...current, research: "failed" } : current);
+          apply(current.gap ? { ...current, research: outcome === null ? "failed" : "finished" } : current);
           return;
         }
       }

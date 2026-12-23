@@ -121,8 +121,8 @@ it("waits out another song's job for the same artist, then asks for this one", a
   expect(ids(apply)).toEqual(["s1", "a1", "a2"]);
 });
 
-it("uses up the ask only when the relay answered, and leaves the feed alone when there is nothing to do", async () => {
-  for (const outcome of ["covered", "limited", "disabled"] as const) {
+it("leaves existing cards alone for disabled, limited, failed or absent research", async () => {
+  for (const outcome of ["limited", "disabled"] as const) {
     const apply = vi.fn();
     const mine = new Set<string>();
     const initial = feed();
@@ -131,11 +131,13 @@ it("uses up the ask only when the relay answered, and leaves the feed alone when
     expect(initial.songGap.refresh).not.toHaveBeenCalled();
     expect(mine.size).toBe(1);
   }
-  // A request that never got through can be made again.
+  // A network error cannot tell us whether the relay received the request.
   const failed = new Set<string>();
   const apply = vi.fn();
-  await followSongGap(feed() as never, signal, apply, failed, vi.fn(async () => { throw new Error("down"); }));
-  expect(failed.size).toBe(0);
+  const lost = feed();
+  lost.songGap.refresh.mockRejectedValueOnce(new Error("offline"));
+  await followSongGap(lost as never, signal, apply, failed, vi.fn(async () => { throw new Error("down"); }));
+  expect(failed.size).toBe(1);
   await followSongGap(feed() as never, signal, apply, new Set(), undefined);
   await followSongGap({ stories: [], generating: false } as never, signal, apply, new Set(), vi.fn());
   expect(apply).not.toHaveBeenCalled();
