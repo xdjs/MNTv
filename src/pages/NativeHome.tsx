@@ -20,7 +20,7 @@ import { railSongs } from "@/lib/stories/railSongs";
 import { useStoriesEnvironment } from "@/hooks/useStoriesEnvironment";
 import NativePreparing, { type RailStatus } from "@/components/native/NativePreparing";
 import { stagingTracks } from "@/lib/stories/stagingCatalog";
-import { DEMO_TRACKS, getDemoTrackUri } from "@/data/seedNuggets";
+import { DEMO_TRACKS, demoRecording } from "@/data/demoRecording";
 import SearchOverlay from "@/components/SearchOverlay";
 import spotifyLogo from "@/assets/spotify-logo.svg";
 import { setPlayerGateOpen } from "@/lib/native/playerGate";
@@ -84,9 +84,7 @@ export default function NativeHome() {
     ? stagingTracks(service === "Apple Music").map(t => ({
       artist: t.artist, title: t.title, album: t.album, uri: t.uri, art: t.imageUrl,
     }))
-    : DEMO_TRACKS.slice(0, 12).map(t => ({
-      artist: t.artist, title: t.title, album: t.album, uri: getDemoTrackUri(t, service ?? undefined), art: t.coverArtUrl,
-    }));
+    : DEMO_TRACKS.slice(0, 12).map(t => ({ ...demoRecording(t, service), art: t.coverArtUrl }));
 
   // Splash until Privy knows whether there's a session (so a logged-in
   // listener never sees the welcome screen flash), then welcome or home.

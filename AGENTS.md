@@ -63,7 +63,8 @@ src/
 │   ├── companion/                 # Companion page components
 │   └── ui/                        # shadcn/ui primitives
 ├── data/                           # Seed & demo data
-│   ├── seedNuggets.ts             # Demo track registry
+│   ├── demoRecording.ts           # Demo links and provider editions (docs/demo-tracks.md)
+│   ├── seedNuggets.ts             # Local demo stories
 │   └── seed/                      # Pre-generated nugget JSON files
 ├── integrations/supabase/          # Supabase client & generated types
 ├── types/                          # TypeScript type definitions

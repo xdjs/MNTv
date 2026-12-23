@@ -1,5 +1,5 @@
 import type { UserProfile } from "@/mock/types";
-import { DEMO_TRACKS, getDemoTrackUri } from "@/data/seedNuggets";
+import { DEMO_TRACKS, demoRecording } from "@/data/demoRecording";
 import { withAppleStorefront } from "@/lib/appleStorefront";
 
 /** Shape of a track result returned by spotify-search / spotify-artist edge functions. */
@@ -167,8 +167,7 @@ export async function pickNextTrack(deps: SkipCascadeDeps): Promise<SkipPick | n
   });
   if (playableDemos.length > 0) {
     const pick = playableDemos[Math.floor(Math.random() * playableDemos.length)];
-    const uri = getDemoTrackUri(pick, profile?.streamingService);
-    return { artist: pick.artist, title: pick.title, album: pick.album, uri };
+    return demoRecording(pick, isAppleMusicUser ? "Apple Music" : "Spotify");
   }
 
   return null;

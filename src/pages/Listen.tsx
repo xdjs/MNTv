@@ -40,7 +40,8 @@ import { isSafeUrl } from "@/lib/urlSafety";
 import { SHARED_STORIES, STAGING_STORIES } from "@/lib/stories/reader";
 import { listenMetadata } from "@/lib/stories/listenMetadata";
 import { useAINuggets } from "@/hooks/useAINuggets";
-import { getSeedCompanion, getDemoTrackById, getDemoTrackUri } from "@/data/seedNuggets";
+import { getSeedCompanion, getDemoTrackById } from "@/data/seedNuggets";
+import { demoRecording } from "@/data/demoRecording";
 import { useSpotifyToken } from "@/hooks/useSpotifyToken";
 import { usePlayer } from "@/contexts/PlayerContext";
 import { useUserProfile } from "@/hooks/useMusicNerdState";
@@ -66,16 +67,11 @@ export default function Listen() {
 
   // ── Track parsing — demo IDs or real::<artist>::<title>::<album>::<uri> ──
   const realTrackMeta = useMemo(() => {
-    // Demo track lookup (e.g. "demo-weird-fishes"). Pick the URI for the
-    // user's active service so Apple Music users get apple:song:X instead
-    // of the Spotify default URI.
     const demo = rawTrackId ? getDemoTrackById(rawTrackId) : null;
-    if (demo) return {
-      artist: demo.artist,
-      title: demo.title,
-      album: demo.album,
-      trackUri: getDemoTrackUri(demo, profile?.streamingService),
-    };
+    if (demo) {
+      const { uri, ...recording } = demoRecording(demo, profile?.streamingService);
+      return { ...recording, trackUri: uri };
+    }
 
     if (SHARED_STORIES) return listenMetadata(rawTrackId);
     if (!rawTrackId?.startsWith("real%3A%3A") && !rawTrackId?.startsWith("real::")) return null;
